@@ -861,8 +861,7 @@
         $("openForgeDirectLink").href = res.download_url || "#";
         $("forgeQualityHint").textContent = res.download_url
           ? `已按 ${qualityLabel(quality)} 解析，切换音质会重新请求签名直链`
-          : `${qualityLabel(quality)} 未返回直链，可尝试切换其他音质`;
-      } else {
+          : `${qualityLabel(quality)} 未返回直链，可尝试切换其他音质`;      } else {
         showToast(res.message || "直链解析失败", "error");
       }
     } catch (e) {
@@ -3791,7 +3790,6 @@
     // Forge Modal
     $("closeForgeModalBtn").addEventListener("click", () => $("forgeModal").classList.remove("open"));
     $("forgeQualitySelect").addEventListener("change", (e) => {
-      applyDownloadQuality(e.target.value, { silent: true });
       if (state.forgeTrack) forgeAndShow(state.forgeTrack, e.target.value);
     });
     $("copyForgeDirectBtn").addEventListener("click", () => {
