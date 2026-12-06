@@ -224,6 +224,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.version }}
           BE_VER: ${{ needs.prepare.outputs.backend_version }}
           MIN_FE: ${{ needs.prepare.outputs.min_frontend_version }}
@@ -253,11 +254,11 @@ jobs:
           - **版本元数据与校验**：\`version.json\`、\`SHA256SUMS.txt\`
           EOF
 
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release edit "${TAG}" --title "KwDownload ${TAG}" --notes-file release_notes.md
-            gh release upload "${TAG}" release-assets/* --clobber
+          if gh release view "${TAG}" -R "${REPO}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" -R "${REPO}" --title "KwDownload ${TAG}" --notes-file release_notes.md
+            gh release upload "${TAG}" -R "${REPO}" release-assets/* --clobber
           else
-            gh release create "${TAG}" release-assets/* \
+            gh release create "${TAG}" -R "${REPO}" release-assets/* \
               --title "KwDownload ${TAG}" \
               --notes-file release_notes.md
           fi
