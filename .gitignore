@@ -1,0 +1,48 @@
+# 本机配置与登录凭证
+/config/*.json
+/kugou_config.json
+/kuwo_config.json
+
+# 运行时数据
+/data/*.json
+/lyrics_cache.json
+
+# 下载的音频与歌词
+downloads/
+*.mp3
+*.flac
+*.m4a
+*.wav
+*.ogg
+*.aac
+*.mkv
+*.lrc
+
+# 编译产物
+target/
+**/target/
+*.exe
+
+# 依赖与临时文件
+node_modules/
+vendor/
+.venv/
+dist/
+build/
+out/
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.log
+tmp/
+*.tmp
+*.zip
+
+# OS / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
