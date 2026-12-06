@@ -83,11 +83,11 @@
         <div>
           <div class="section-kicker">CATALOG · 01</div>
           <h1 class="section-title" id="searchHeading">声波检索与无损典藏</h1>
-          <p class="section-desc">检索曲目、在线逐字试听、解析网关直链，并支持下载毫秒级逐字逐句 eLRC 歌词。</p>
+          <p class="section-desc">检索曲目、在线自由切换试听音质与逐字词幕；勾选曲目后点击下载即可配置批量下载参数。</p>
         </div>
         <div class="pref-group">
-          <span class="tag tag-brass" id="activeQualityBadge">FLAC 无损</span>
-          <span class="tag tag-vermilion" id="activeLyricFmtBadge">eLRC 逐字</span>
+          <button type="button" class="tag tag-brass tag-clickable" id="activeQualityBadge" title="当前默认下载音质（点击可重置单曲直下提醒）">默认 FLAC</button>
+          <button type="button" class="tag tag-vermilion tag-clickable" id="activeLyricFmtBadge" title="当前默认下载歌词格式">eLRC 逐字</button>
         </div>
       </div>
 
@@ -106,50 +106,14 @@
           />
           <button type="submit" class="btn btn-primary" id="searchSubmitBtn">检索曲目</button>
         </form>
-
-        <!-- Download Preferences Ribbon -->
-        <div class="pref-ribbon">
-          <div class="pref-group">
-            <span class="pref-label">目标音质</span>
-            <select class="field-select" id="globalQualitySelect" style="width: auto; padding: 6px 12px;">
-              <option value="flac">FLAC 无损音质</option>
-              <option value="high">Hi-Res / 高品 HQ</option>
-              <option value="super">臻品 SUPER</option>
-              <option value="320">320k HQ 高品质</option>
-              <option value="128">128k 标准 MP3</option>
-              <option value="magic_acappella">伴奏分离（纯人声 + 伴奏）</option>
-            </select>
-          </div>
-
-          <div class="pref-group">
-            <span class="pref-label">下载歌词格式</span>
-            <div class="segmented" role="group" aria-label="下载歌词格式">
-              <button type="button" class="segmented-item active" data-lyric-fmt="elrc" id="fmtElrcBtn">
-                逐字逐句 (eLRC)
-              </button>
-              <button type="button" class="segmented-item" data-lyric-fmt="lrc" id="fmtLrcBtn">
-                普通逐句 (LRC)
-              </button>
-            </div>
-            <span class="elrc-badge-hint" title="保留 KRC 逐字时间戳 &lt;mm:ss.xx&gt;">KRC 逐字增强</span>
-          </div>
-
-          <div class="pref-group">
-            <label class="toggle-check">
-              <input type="checkbox" id="globalEmbedLyricsCheck" checked />
-              <span>内嵌至音频</span>
-            </label>
-            <label class="toggle-check" title="点击下载时弹出选项确认是否保存逐字逐句 eLRC 歌词">
-              <input type="checkbox" id="askBeforeDownloadCheck" checked />
-              <span>下载前询问 eLRC</span>
-            </label>
-          </div>
-        </div>
       </div>
 
       <!-- Search Results Ledger -->
       <div class="track-ledger">
         <div class="ledger-head">
+          <span class="ledger-check-cell">
+            <input type="checkbox" class="ledger-check" id="searchSelectAllCheck" title="全选 / 取消全选当前页" aria-label="全选当前页" />
+          </span>
           <span>NO.</span>
           <span>曲目 / 演唱者</span>
           <span>专辑</span>
@@ -171,15 +135,6 @@
           </div>
         </div>
       </div>
-
-      <!-- Active Downloads Queue -->
-      <div class="queue-strip" id="downloadQueueBox" style="display:none;">
-        <div class="queue-header">
-          <h2 class="queue-title">下载队列与进度</h2>
-          <button class="btn btn-xs btn-ghost" id="clearFinishedQueueBtn">清除已完成</button>
-        </div>
-        <div class="queue-list" id="downloadQueueList"></div>
-      </div>
     </section>
 
     <!-- ==================== VIEW 2: PLAYLISTS ==================== -->
@@ -188,11 +143,10 @@
         <div>
           <div class="section-kicker">COLLECTION · 02</div>
           <h2 class="section-title" id="playlistHeading">云端歌单与个人收藏</h2>
-          <p class="section-desc">同步已登录酷狗账号的个人歌单，支持单曲试听、艺术词卡制作与一键批量下载。</p>
+          <p class="section-desc">同步已登录酷狗账号的个人歌单，支持单曲试听、艺术词卡制作，勾选曲目后点击底部「下载已选」配置批量参数。</p>
         </div>
         <div style="display:flex; gap:10px;">
           <button class="btn" id="refreshPlaylistsBtn">刷新歌单</button>
-          <button class="btn btn-primary" id="batchDownloadPlaylistBtn" disabled>批量下载当前歌单</button>
         </div>
       </div>
 
@@ -211,6 +165,9 @@
 
         <div class="track-ledger">
           <div class="ledger-head">
+            <span class="ledger-check-cell">
+              <input type="checkbox" class="ledger-check" id="playlistSelectAllCheck" title="全选 / 取消全选本歌单" aria-label="全选本歌单" />
+            </span>
             <span>NO.</span>
             <span>曲目 / 演唱者</span>
             <span>专辑</span>
@@ -234,11 +191,12 @@
         <div>
           <div class="section-kicker">ATELIER · 03</div>
           <h2 class="section-title" id="studioHeading">艺境词笺工坊</h2>
-          <p class="section-desc">遵循黄金比例、留白韵律、视觉对比与东方纸本肌理的形式美法则，将动人歌词化作可典藏的艺术海报。</p>
+          <p class="section-desc">支持本地形式美矢量排版，亦可接入 AI 生图模型 API 直接绘制整张歌词卡或生成意境底图。</p>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn" id="studioUsePlayingBtn">载入当前播放</button>
           <button class="btn" id="studioRandomStyleBtn">灵感配对</button>
+          <button class="btn" id="studioJumpAiBtn">✨ AI 生图词卡</button>
           <button class="btn" id="studioCopyTextBtn">复制摘句</button>
           <button class="btn" id="studioPrintBtn">打印 / PDF</button>
           <button class="btn btn-ink" id="studioCopyPngBtn">复制图片</button>
@@ -247,18 +205,48 @@
       </div>
 
       <div class="studio-grid">
-        <!-- Left: Live High-DPI Canvas Preview Stage -->
+        <!-- Left: Live High-DPI Canvas & AI Poster Preview Stage -->
         <div class="studio-stage">
+          <div class="studio-stage-top">
+            <div class="segmented" id="studioStageModeGroup" role="group" aria-label="画布预览模式">
+              <button type="button" class="segmented-item active" data-stage-mode="canvas">矢量词笺</button>
+              <button type="button" class="segmented-item" data-stage-mode="ai">
+                AI 生图作品 <span class="ai-ready-dot" id="studioAiReadyDot" style="display:none;"></span>
+              </button>
+            </div>
+            <div class="studio-stage-top-actions" id="studioAiQuickActions" style="display:none;">
+              <button type="button" class="btn btn-xs" id="studioApplyAiBgBtn" title="将此 AI 图像作为矢量词笺的艺术底图">设为词笺底图</button>
+              <button type="button" class="btn btn-xs" id="studioApplyAiCoverBtn" title="将此 AI 图像设为封面画框">设为封面图</button>
+            </div>
+          </div>
+
           <div class="studio-canvas-frame">
             <canvas id="lyricCardCanvas" width="1200" height="1600"></canvas>
+            <div class="studio-ai-stage-wrap" id="studioAiStageWrap" style="display:none;">
+              <img id="studioAiPreviewImg" alt="AI 生成的艺术歌词卡" style="display:none;" />
+              <div class="studio-ai-empty" id="studioAiEmptyHint">
+                <div class="studio-ai-empty-icon">✦</div>
+                <p class="empty-state-title" style="font-size:17px;">尚未生成 AI 词笺作品</p>
+                <p class="empty-state-sub">在右侧「五 · AI 生图词笺」配置 OpenAI / Gemini / 硅基流动 / 火山方舟等兼容生图 API 后即可一键绘制。</p>
+                <button type="button" class="btn btn-sm btn-primary" id="studioAiEmptyCtaBtn" style="margin-top:12px;">前往配置并生成</button>
+              </div>
+              <div class="studio-ai-loading" id="studioAiLoadingOverlay" style="display:none;">
+                <div class="ai-spinner"></div>
+                <div class="studio-ai-loading-title" id="studioAiLoadingText">正在调用生图模型绘制歌词卡...</div>
+                <div class="control-sheet-sub">高分辨率生图通常需要 8–35 秒，请稍候</div>
+              </div>
+            </div>
           </div>
+
+          <div class="studio-ai-history" id="studioAiHistoryStrip" style="display:none;"></div>
+
           <div class="studio-stage-bar">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="tag" id="studioCanvasDimTag">1200 × 1600 px</span>
               <span class="tag tag-brass" id="studioTemplateTag">宣纸诗笺</span>
               <span class="control-sheet-sub" id="studioColorHint">实时矢量级 Canvas 渲染</span>
             </div>
-            <div style="display:flex; align-items:center; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px;" id="studioExportScaleWrap">
               <span class="control-sheet-sub">导出倍率</span>
               <div class="segmented" role="group" aria-label="导出倍率">
                 <button type="button" class="segmented-item active" data-export-scale="1">2x 标准</button>
@@ -420,6 +408,15 @@
                 <input type="range" id="studioGrainRange" min="0" max="100" value="35" />
               </div>
             </div>
+
+            <!-- AI Art Background Veil Slider (shown when AI background is applied to Canvas) -->
+            <div class="ai-bg-control-row" id="studioAiBgMaskRow" style="display:none;">
+              <div class="form-field" style="flex:1;">
+                <label><span>AI 意境底图柔化遮罩</span><span id="studioAiBgDimVal">58%</span></label>
+                <input type="range" id="studioAiBgDimRange" min="10" max="90" value="58" />
+              </div>
+              <button type="button" class="btn btn-xs btn-ghost" id="studioClearAiBgBtn">清除 AI 底图</button>
+            </div>
           </div>
 
           <!-- Sheet 4: Metadata, Cover & Seal -->
@@ -484,6 +481,145 @@
                 <input type="checkbox" id="studioShowQuoteMarkCheck" checked />
                 <span>装饰引号/栏线</span>
               </label>
+            </div>
+          </div>
+
+          <!-- Sheet 5: AI Image Generation API Studio -->
+          <div class="control-sheet ai-studio-sheet" id="studioAiControlSheet">
+            <div class="control-sheet-head">
+              <div>
+                <h3 class="control-sheet-title">五 · AI 生图词笺（模型 API 接入）</h3>
+                <span class="control-sheet-sub">支持 OpenAI 兼容、对话绘图及 Gemini 原生生图模型</span>
+              </div>
+              <span class="tag" id="aiConfigStatusTag">未配置 API</span>
+            </div>
+
+            <details class="ai-config-details" id="aiApiConfigDetails" open>
+              <summary class="ai-config-summary">
+                <span>接口与密钥配置</span>
+                <span class="control-sheet-sub" id="aiConfigSummaryHint">点击展开 / 收起</span>
+              </summary>
+
+              <div class="ai-config-body">
+                <div class="ai-preset-row" id="aiPresetRow">
+                  <span class="control-sheet-sub">快捷填充：</span>
+                  <button type="button" class="btn btn-xs" data-ai-preset="openai">OpenAI</button>
+                  <button type="button" class="btn btn-xs" data-ai-preset="siliconflow">硅基流动</button>
+                  <button type="button" class="btn btn-xs" data-ai-preset="ark">火山方舟</button>
+                  <button type="button" class="btn btn-xs" data-ai-preset="gemini">Gemini</button>
+                  <button type="button" class="btn btn-xs" data-ai-preset="openrouter">OpenRouter</button>
+                </div>
+
+                <div class="form-row-2">
+                  <div class="form-field">
+                    <label for="aiProtocolSelect">接口协议</label>
+                    <select class="field-select" id="aiProtocolSelect">
+                      <option value="openai_images">OpenAI Images (/images/generations)</option>
+                      <option value="openai_chat">OpenAI Chat 绘图 (/chat/completions)</option>
+                      <option value="gemini_native">Google Gemini / Imagen 原生</option>
+                      <option value="custom">自定义完整端点 URL</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label for="aiModelInput">生图模型名称 (Model)</label>
+                    <input type="text" class="field-input" id="aiModelInput" placeholder="如 gpt-image-1 / Qwen/Qwen-Image / gemini-2.5-flash-image" />
+                  </div>
+                </div>
+
+                <div class="form-field">
+                  <label for="aiBaseUrlInput">API 地址（Base URL 或完整请求地址）</label>
+                  <input type="text" class="field-input" id="aiBaseUrlInput" placeholder="例如 https://api.openai.com/v1 或自建中转站地址" />
+                </div>
+
+                <div class="form-row-2">
+                  <div class="form-field">
+                    <label for="aiApiKeyInput">API Key（仅保存在本机浏览器）</label>
+                    <div style="display:flex; gap:6px;">
+                      <input type="password" class="field-input" id="aiApiKeyInput" placeholder="sk-... 或 AIza..." autocomplete="off" />
+                      <button type="button" class="btn btn-sm" id="aiToggleKeyVisBtn" title="显示或隐藏密钥">显示</button>
+                    </div>
+                  </div>
+                  <div class="form-field">
+                    <label for="aiSizeSelect">输出尺寸参数</label>
+                    <select class="field-select" id="aiSizeSelect">
+                      <option value="auto">智能匹配当前画幅比例</option>
+                      <option value="1024x1536">1024 × 1536 (竖版海报)</option>
+                      <option value="1024x1024">1024 × 1024 (方图)</option>
+                      <option value="1536x1024">1536 × 1024 (横版宽幅)</option>
+                      <option value="1024x1792">1024 × 1792 (DALL·E 竖版)</option>
+                      <option value="1792x1024">1792 × 1024 (DALL·E 横版)</option>
+                      <option value="768x1024">768 × 1024 (Flux / Qwen 3:4)</option>
+                      <option value="omit">不传 size（由模型默认决定）</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                  <span class="control-sheet-sub">密钥仅保存在本地浏览器 localStorage，不上传至任何第三方服务器。</span>
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" class="btn btn-xs btn-ghost" id="aiClearConfigBtn">清空密钥</button>
+                    <button type="button" class="btn btn-xs btn-ink" id="aiSaveConfigBtn">保存配置</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div class="form-field" style="margin-top:12px;">
+              <label>生成模式</label>
+              <div class="segmented" id="aiGenModeGroup" style="width:100%;">
+                <button type="button" class="segmented-item active" data-ai-mode="full_card" style="flex:1;">
+                  AI 整卡直出（含文字海报）
+                </button>
+                <button type="button" class="segmented-item" data-ai-mode="art_bg" style="flex:1;">
+                  AI 意境底图 + 乐笺高清排版
+                </button>
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-top:12px;">
+              <div class="form-field">
+                <label for="aiStyleSelect">画面艺术风格</label>
+                <select class="field-select" id="aiStyleSelect">
+                  <option value="auto">跟随当前词笺流派</option>
+                  <option value="ink_wash">东方水墨留白</option>
+                  <option value="film_photo">35mm 胶片电影感</option>
+                  <option value="oil_impasto">印象派油画肌理</option>
+                  <option value="anime_shinkai">日系治愈手绘光影</option>
+                  <option value="minimal_editorial">极简杂志装帧</option>
+                  <option value="cyber_dream">暗调霓虹梦核</option>
+                </select>
+              </div>
+              <div class="form-field" style="justify-content:flex-end;">
+                <label class="toggle-check" style="padding:8px 0;" title="仅在 Chat 绘图或 Gemini 原生协议下生效">
+                  <input type="checkbox" id="aiUseCoverRefCheck" />
+                  <span>附带专辑封面作为色彩参考</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-top:12px;">
+              <label for="aiPromptTextarea">
+                <span>生图提示词（留空则自动根据歌词与风格构建）</span>
+                <span style="display:flex; gap:6px;">
+                  <button type="button" class="btn btn-xs" id="aiBuildPromptBtn">智能填充提示词</button>
+                  <button type="button" class="btn btn-xs btn-ghost" id="aiClearPromptBtn">清空</button>
+                </span>
+              </label>
+              <textarea
+                class="field-textarea"
+                id="aiPromptTextarea"
+                rows="4"
+                placeholder="点击「智能填充提示词」可预览并自由微调，或直接点击下方按钮自动生成..."
+              ></textarea>
+            </div>
+
+            <div class="ai-status-banner" id="aiStatusBanner" style="display:none;"></div>
+
+            <div style="display:flex; gap:8px; margin-top:12px; align-items:center;">
+              <button type="button" class="btn btn-primary" id="aiGenerateBtn" style="flex:1;">
+                ✨ 调用生图模型生成歌词卡
+              </button>
+              <button type="button" class="btn" id="aiCancelGenBtn" style="display:none;">取消生成</button>
             </div>
           </div>
         </div>
@@ -621,7 +757,7 @@
 
         <div class="info-kv" style="grid-template-columns: 140px 1fr 140px 1fr;">
           <span class="info-k">后端当前版本</span><span class="info-v" id="verBackendVal">读取中...</span>
-          <span class="info-k">前端当前版本</span><span class="info-v" id="verFrontendVal">v1.0.0</span>
+          <span class="info-k">前端当前版本</span><span class="info-v" id="verFrontendVal">v1.1.0</span>
           <span class="info-k">后端最低兼容前端</span><span class="info-v" id="verMinFrontendVal">-</span>
           <span class="info-k">前端最低兼容后端</span><span class="info-v" id="verMinBackendVal">v1.0.0</span>
           <span class="info-k">运行平台架构</span><span class="info-v" id="verPlatformVal">-</span>
@@ -637,7 +773,31 @@
         </div>
       </div>
     </section>
+
+    <!-- Shared Active Downloads Queue (visible across Search & Playlist) -->
+    <div class="queue-strip" id="downloadQueueBox" style="display:none;">
+      <div class="queue-header">
+        <h2 class="queue-title">下载队列与进度</h2>
+        <button class="btn btn-xs btn-ghost" id="clearFinishedQueueBtn">清除已完成</button>
+      </div>
+      <div class="queue-list" id="downloadQueueList"></div>
+    </div>
   </main>
+
+  <!-- ======================================================================
+       Contextual Floating Selection Bar (ONLY shown after checking tracks)
+       ====================================================================== -->
+  <div class="batch-float-bar" id="batchSelectionBar" role="region" aria-label="已选曲目批量操作">
+    <div class="batch-float-info">
+      <span class="batch-float-dot"></span>
+      <strong id="batchSelectionCount">已勾选 0 首</strong>
+    </div>
+    <div class="batch-float-actions">
+      <button type="button" class="btn btn-xs btn-ghost" id="batchSelectPageBtn">全选当前列表</button>
+      <button type="button" class="btn btn-xs btn-ghost" id="batchClearSelectionBtn">取消选择</button>
+      <button type="button" class="btn btn-sm btn-primary" id="batchOpenDownloadModalBtn">下载已选</button>
+    </div>
+  </div>
 
   <!-- ======================================================================
        Sticky Bottom Audiophile Vinyl Player Dock
@@ -650,7 +810,10 @@
           <img id="dockCoverImg" alt="" style="display:none;" />
         </div>
         <div class="dock-track-text">
-          <div class="dock-title" id="dockTitle">尚未播放曲目</div>
+          <div class="dock-title-row">
+            <span class="dock-title" id="dockTitle">尚未播放曲目</span>
+            <span class="tag tag-brass dock-played-tag" id="dockPlayedQualityTag" style="display:none;">320K</span>
+          </div>
           <div class="dock-sub" id="dockArtist">从搜寻、歌单或本地曲库点选试听</div>
         </div>
       </div>
@@ -675,6 +838,15 @@
       </div>
 
       <div class="dock-right">
+        <div class="dock-quality-wrap" title="调整在线试听音质（播放中切换会无缝从当前进度续播）">
+          <select class="dock-quality-select" id="dockPlayQualitySelect" aria-label="试听音质">
+            <option value="128">试听 128K</option>
+            <option value="320">试听 320K</option>
+            <option value="flac">试听 FLAC</option>
+            <option value="high">试听 Hi-Res</option>
+            <option value="super">试听 臻品</option>
+          </select>
+        </div>
         <button class="btn btn-xs" id="dockOpenKaraokeBtn">逐字词幕</button>
         <button class="btn btn-xs" id="dockSendToStudioBtn">制词卡</button>
         <button class="btn btn-xs btn-primary" id="dockDownloadNowBtn" disabled>下载</button>
@@ -688,11 +860,18 @@
   <div class="karaoke-drawer" id="karaokeDrawer" aria-hidden="true">
     <div class="karaoke-bg-glow" id="karaokeBgGlow"></div>
     <div class="karaoke-top">
-      <div style="display:flex; align-items:center; gap:12px;">
+      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
         <span class="tag tag-brass" style="background:rgba(248,229,200,0.12); color:#F8E5C8; border-color:rgba(248,229,200,0.22);" id="karaokeModeTag">KRC 逐字模式</span>
         <span style="font-size:12.5px; color:rgba(244,239,230,0.6);">点击任意词句可跳转播放进度</span>
       </div>
-      <div style="display:flex; gap:10px;">
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <select class="karaoke-quality-select" id="karaokePlayQualitySelect" aria-label="试听音质" title="切换试听音质">
+          <option value="128">试听 128K</option>
+          <option value="320">试听 320K</option>
+          <option value="flac">试听 FLAC</option>
+          <option value="high">试听 Hi-Res</option>
+          <option value="super">试听 臻品</option>
+        </select>
         <button class="btn btn-sm" id="karaokeToStudioBtn" style="background:rgba(255,255,255,0.1); color:#FCF9F2; border-color:rgba(255,255,255,0.2);">用此曲制作词卡</button>
         <button class="btn btn-sm" id="closeKaraokeBtn" style="background:rgba(255,255,255,0.1); color:#FCF9F2; border-color:rgba(255,255,255,0.2);">收起词幕</button>
       </div>
@@ -716,18 +895,28 @@
   </div>
 
   <!-- ======================================================================
-       Modal 1: Download Options & eLRC Word-by-Word Lyrics Prompt
+       Modal 1: Download Parameters Modal (Single & Batch)
        ====================================================================== -->
   <div class="modal-backdrop" id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="downloadModalTitle">
     <div class="modal-dialog">
       <div class="modal-head">
-        <h3 class="modal-title" id="downloadModalTitle">下载选项与歌词格式</h3>
+        <h3 class="modal-title" id="downloadModalTitle">下载参数设置</h3>
         <button class="icon-btn" id="closeDownloadModalBtn" aria-label="关闭">✕</button>
       </div>
       <div class="modal-body">
-        <div style="padding:10px 14px; border-radius:8px; background:var(--paper-0); border:1px solid var(--rule);">
+        <!-- Single Track Summary -->
+        <div id="dlModalSummarySingle" style="padding:10px 14px; border-radius:8px; background:var(--paper-0); border:1px solid var(--rule);">
           <div style="font-family:var(--font-serif); font-size:16px; font-weight:700;" id="dlModalSongName">-</div>
           <div style="font-size:12.5px; color:var(--ink-2);" id="dlModalArtistName">-</div>
+        </div>
+
+        <!-- Batch Tracks Summary -->
+        <div id="dlModalSummaryBatch" class="dl-batch-summary" style="display:none;">
+          <div class="dl-batch-summary-head">
+            <strong id="dlModalBatchCount">已选择 0 首曲目</strong>
+            <span class="control-sheet-sub">以下参数将应用于全部已选曲目</span>
+          </div>
+          <div class="dl-batch-preview-list" id="dlModalBatchPreviewList"></div>
         </div>
 
         <div class="form-field">
@@ -744,7 +933,7 @@
 
         <div>
           <div style="font-size:12.5px; font-weight:600; color:var(--ink-1); margin-bottom:8px;">
-            是否保存「逐字逐句」增强歌词（eLRC）？
+            歌词保存格式（eLRC 逐字 / LRC 逐句）
           </div>
           <div class="choice-grid">
             <div class="choice-card selected" data-modal-elrc="true" id="dlChoiceElrc">
@@ -771,9 +960,9 @@
             <input type="checkbox" id="dlModalEmbedCheck" checked />
             <span>下载完成后自动将歌词内嵌至音频文件（MP3 / FLAC / M4A）</span>
           </label>
-          <label class="toggle-check">
+          <label class="toggle-check" id="dlModalRememberWrap">
             <input type="checkbox" id="dlModalRememberCheck" />
-            <span>记住本次选择，后续点击下载不再弹窗询问（可随时在顶部偏好栏更改）</span>
+            <span>记住本次单曲选择，后续单曲下载直接按此参数开始（点击右上角音质标签可恢复弹窗）</span>
           </label>
         </div>
       </div>

@@ -10,24 +10,50 @@
   const STORAGE = {
     UI_MODE: "kw_ui_mode",
     QUALITY: "kw_atelier_quality",
+    PLAY_QUALITY: "kw_atelier_play_quality",
     ELRC: "kw_atelier_elrc",
     EMBED: "kw_atelier_embed",
     ASK_ELRC: "kw_atelier_ask_elrc",
+    AI_CONFIG: "kw_atelier_ai_config",
   };
+
+  function loadSavedAiConfig() {
+    const defaults = {
+      protocol: "openai_images",
+      baseUrl: "",
+      apiKey: "",
+      model: "gpt-image-1",
+      size: "auto",
+      genMode: "full_card",
+      style: "auto",
+      useCoverRef: false,
+    };
+    try {
+      const raw = localStorage.getItem(STORAGE.AI_CONFIG);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      return { ...defaults, ...(parsed && typeof parsed === "object" ? parsed : {}) };
+    } catch (_) {
+      return defaults;
+    }
+  }
 
   const state = {
     activeTab: "search",
     searchKeyword: "",
     searchPage: 1,
     searchTracks: [],
+    selectedSearchTracks: new Map(), // trackKey -> track
     playlists: [],
     selectedPlaylistId: null,
     playlistTracks: [],
+    selectedPlaylistTracks: new Map(), // trackKey -> track
     localScope: "all",
     localAssets: [],
     downloadQueue: new Map(), // taskId -> task info
     queuePoller: null,
-    pendingDownloadTrack: null,
+    pendingDownloadTracks: [], // array of 1 or N tracks
+    pendingDownloadSource: null, // "search" | "playlist" | null
     pendingModalElrc: true,
     embedTargetAsset: null,
     qrPollTimer: null,
@@ -36,6 +62,7 @@
     // Playback state
     currentTrack: null,
     isPlaying: false,
+    switchingQuality: false,
     playbackLyrics: [], // [{time, duration, text, words:[{start,end,text}]}]
     playbackIsKrc: false,
     activeLyricIndex: -1,
@@ -44,6 +71,7 @@
     // Preferences
     prefs: {
       quality: localStorage.getItem(STORAGE.QUALITY) || "flac",
+      playQuality: localStorage.getItem(STORAGE.PLAY_QUALITY) || "320",
       elrc: localStorage.getItem(STORAGE.ELRC) !== "false",
       embed: localStorage.getItem(STORAGE.EMBED) !== "false",
       askElrc: localStorage.getItem(STORAGE.ASK_ELRC) !== "false",
@@ -51,6 +79,7 @@
 
     // Lyric Card Studio State
     studio: {
+      stageMode: "canvas", // "canvas" | "ai"
       template: "letterpress",
       ratio: "3:4",
       palette: "auto",
@@ -72,6 +101,14 @@
       showQuoteMark: true,
       coverUrl: "",
       coverImg: null,
+      aiBgUrl: "",
+      aiBgImg: null,
+      aiBgDim: 58,
+      aiGenerating: false,
+      aiAbortController: null,
+      aiHistory: [], // [{ id, url, dataUrl, mode, model, style, ratio, prompt }]
+      aiActiveId: null,
+      aiConfig: loadSavedAiConfig(),
       extractedColors: {
         bg: "#261E1B",
         bgAlt: "#452D24",
@@ -275,6 +312,24 @@
   // --------------------------------------------------------------------------
   // Navigation & UI Mode Switcher
   // --------------------------------------------------------------------------
+  const QUALITY_LABELS = {
+    flac: "FLAC 无损",
+    high: "Hi-Res / HQ",
+    super: "臻品 SUPER",
+    "320": "320K 高品",
+    "128": "128K 标准",
+    magic_acappella: "伴奏分离",
+  };
+
+  const QUALITY_SHORT_TAGS = {
+    flac: "FLAC",
+    high: "Hi-Res",
+    super: "臻品",
+    "320": "320K",
+    "128": "128K",
+    magic_acappella: "伴奏分离",
+  };
+
   function switchTab(tabName) {
     state.activeTab = tabName;
     document.querySelectorAll(".nav-tab").forEach((btn) => {
@@ -293,34 +348,115 @@
     } else if (tabName === "studio") {
       renderLyricCard();
     }
+    syncSelectionUI();
   }
 
   function syncPrefsUI() {
-    $("globalQualitySelect").value = state.prefs.quality;
-    $("globalEmbedLyricsCheck").checked = state.prefs.embed;
-    $("askBeforeDownloadCheck").checked = state.prefs.askElrc;
+    const qLabel = QUALITY_LABELS[state.prefs.quality] || state.prefs.quality;
+    if ($("activeQualityBadge")) {
+      $("activeQualityBadge").textContent = state.prefs.askElrc ? `默认 ${qLabel}` : `直下 ${qLabel}`;
+    }
+    if ($("activeLyricFmtBadge")) {
+      $("activeLyricFmtBadge").textContent = state.prefs.elrc ? "eLRC 逐字" : "LRC 逐句";
+    }
+    syncPlayQualityUI();
+  }
 
-    $("fmtElrcBtn").classList.toggle("active", state.prefs.elrc);
-    $("fmtLrcBtn").classList.toggle("active", !state.prefs.elrc);
-
-    const qualityLabels = {
-      flac: "FLAC 无损",
-      high: "Hi-Res / HQ",
-      super: "臻品 SUPER",
-      "320": "320k HQ",
-      "128": "128k MP3",
-      magic_acappella: "伴奏分离",
-    };
-    $("activeQualityBadge").textContent = qualityLabels[state.prefs.quality] || state.prefs.quality;
-    $("activeLyricFmtBadge").textContent = state.prefs.elrc ? "eLRC 逐字" : "LRC 逐句";
+  function syncPlayQualityUI() {
+    const pq = state.prefs.playQuality || "320";
+    if ($("dockPlayQualitySelect")) $("dockPlayQualitySelect").value = pq;
+    if ($("karaokePlayQualitySelect")) $("karaokePlayQualitySelect").value = pq;
   }
 
   function savePrefs() {
     localStorage.setItem(STORAGE.QUALITY, state.prefs.quality);
+    localStorage.setItem(STORAGE.PLAY_QUALITY, state.prefs.playQuality);
     localStorage.setItem(STORAGE.ELRC, String(state.prefs.elrc));
     localStorage.setItem(STORAGE.EMBED, String(state.prefs.embed));
     localStorage.setItem(STORAGE.ASK_ELRC, String(state.prefs.askElrc));
     syncPrefsUI();
+  }
+
+  // --------------------------------------------------------------------------
+  // Track Selection & Contextual Floating Batch Bar
+  // --------------------------------------------------------------------------
+  function getTrackKey(track) {
+    return `${track.standard_hash || track.hash || ""}_${track.album_audio_id || ""}_${track.songname || ""}_${track.singername || ""}`;
+  }
+
+  function getSelectionMap(sourceTag) {
+    return sourceTag === "playlist" ? state.selectedPlaylistTracks : state.selectedSearchTracks;
+  }
+
+  function getTracksForSource(sourceTag) {
+    return sourceTag === "playlist" ? state.playlistTracks : state.searchTracks;
+  }
+
+  function syncSelectAllCheckbox(sourceTag) {
+    const checkEl = $(sourceTag === "playlist" ? "playlistSelectAllCheck" : "searchSelectAllCheck");
+    if (!checkEl) return;
+    const tracks = getTracksForSource(sourceTag);
+    const selMap = getSelectionMap(sourceTag);
+    if (!tracks.length) {
+      checkEl.checked = false;
+      checkEl.indeterminate = false;
+      checkEl.disabled = true;
+      return;
+    }
+    checkEl.disabled = false;
+    let checkedInView = 0;
+    for (const t of tracks) {
+      if (selMap.has(getTrackKey(t))) checkedInView++;
+    }
+    checkEl.checked = checkedInView === tracks.length;
+    checkEl.indeterminate = checkedInView > 0 && checkedInView < tracks.length;
+  }
+
+  function syncSelectionUI() {
+    syncSelectAllCheckbox("search");
+    syncSelectAllCheckbox("playlist");
+
+    const bar = $("batchSelectionBar");
+    if (!bar) return;
+
+    const isSelectableTab = state.activeTab === "search" || state.activeTab === "playlist";
+    const activeMap = isSelectableTab ? getSelectionMap(state.activeTab) : null;
+    const count = activeMap ? activeMap.size : 0;
+
+    bar.classList.toggle("visible", isSelectableTab && count > 0);
+    if (count > 0) {
+      $("batchSelectionCount").textContent =
+        state.activeTab === "search" ? `已勾选 ${count} 首（支持跨页保留）` : `已勾选 ${count} 首`;
+      $("batchOpenDownloadModalBtn").textContent = `下载已选 (${count})`;
+      $("batchSelectPageBtn").textContent =
+        state.activeTab === "search" ? "全选当前页" : "全选本歌单";
+    }
+  }
+
+  function toggleTrackSelection(sourceTag, idx, checked) {
+    const track = getTrackBySource(sourceTag, idx);
+    if (!track) return;
+    const selMap = getSelectionMap(sourceTag);
+    const key = getTrackKey(track);
+    if (checked) selMap.set(key, track);
+    else selMap.delete(key);
+
+    const container = $(sourceTag === "playlist" ? "playlistTracksBody" : "searchResultsBody");
+    const row = container?.querySelector(`.track-row[data-source="${sourceTag}"][data-index="${idx}"]`);
+    if (row) row.classList.toggle("checked", checked);
+    syncSelectionUI();
+  }
+
+  function toggleSelectAllInSource(sourceTag, selectAll) {
+    const tracks = getTracksForSource(sourceTag);
+    const selMap = getSelectionMap(sourceTag);
+    for (const t of tracks) {
+      const key = getTrackKey(t);
+      if (selectAll) selMap.set(key, t);
+      else selMap.delete(key);
+    }
+    const container = $(sourceTag === "playlist" ? "playlistTracksBody" : "searchResultsBody");
+    renderTrackLedger(container, tracks, sourceTag);
   }
 
   // --------------------------------------------------------------------------
@@ -373,8 +509,11 @@
           <p class="empty-state-title">未找到相关曲目</p>
           <p class="empty-state-sub">尝试更换关键词或检查网络连通性。</p>
         </div>`;
+      syncSelectionUI();
       return;
     }
+
+    const selMap = getSelectionMap(sourceTag);
 
     container.innerHTML = tracks
       .map((t, i) => {
@@ -382,6 +521,7 @@
           state.currentTrack &&
           state.currentTrack.standard_hash &&
           state.currentTrack.standard_hash === t.standard_hash;
+        const isChecked = selMap.has(getTrackKey(t));
         const tags = [];
         if (t.hash_high) tags.push(`<span class="tag tag-vermilion">HR</span>`);
         if (t.hash_flac) tags.push(`<span class="tag tag-brass">FLAC</span>`);
@@ -389,7 +529,10 @@
         if (!tags.length) tags.push(`<span class="tag">MP3</span>`);
 
         return `
-          <div class="track-row ${isCurrent ? "playing" : ""}" data-source="${sourceTag}" data-index="${i}">
+          <div class="track-row ${isCurrent ? "playing" : ""} ${isChecked ? "checked" : ""}" data-source="${sourceTag}" data-index="${i}">
+            <span class="ledger-check-cell">
+              <input type="checkbox" class="ledger-check track-select-check" data-source="${sourceTag}" data-index="${i}" ${isChecked ? "checked" : ""} aria-label="勾选 ${escapeHtml(t.songname)}" />
+            </span>
             <div class="track-idx">${String(t.idx || i + 1).padStart(2, "0")}</div>
             <div class="track-main">
               <div class="track-name" title="${escapeHtml(t.songname)}">${escapeHtml(t.songname)}</div>
@@ -407,6 +550,8 @@
           </div>`;
       })
       .join("");
+
+    syncSelectionUI();
   }
 
   function getTrackBySource(source, idx) {
@@ -416,23 +561,54 @@
   }
 
   // --------------------------------------------------------------------------
-  // Download Flow with eLRC Word-by-Word Prompt
+  // Download Flow (Single & Checkbox-First Batch Parameters Modal)
   // --------------------------------------------------------------------------
   function initiateDownload(track) {
     if (!track) return;
     if (state.prefs.askElrc) {
-      openDownloadModal(track);
+      openDownloadModal([track], null);
     } else {
       executeTrackDownload(track, state.prefs.quality, state.prefs.elrc, state.prefs.embed);
     }
   }
 
-  function openDownloadModal(track) {
-    state.pendingDownloadTrack = track;
+  function openDownloadModal(tracksOrTrack, sourceTag = null) {
+    const tracks = Array.isArray(tracksOrTrack)
+      ? tracksOrTrack.filter(Boolean)
+      : tracksOrTrack
+      ? [tracksOrTrack]
+      : [];
+    if (!tracks.length) return;
+
+    const isBatch = tracks.length > 1 || sourceTag !== null;
+    state.pendingDownloadTracks = tracks;
+    state.pendingDownloadSource = sourceTag;
     state.pendingModalElrc = state.prefs.elrc;
 
-    $("dlModalSongName").textContent = track.songname;
-    $("dlModalArtistName").textContent = track.singername;
+    if (isBatch) {
+      $("downloadModalTitle").textContent = `批量下载参数设置（共 ${tracks.length} 首）`;
+      $("dlModalSummarySingle").style.display = "none";
+      $("dlModalSummaryBatch").style.display = "flex";
+      $("dlModalBatchCount").textContent = `已勾选 ${tracks.length} 首曲目`;
+      $("dlModalBatchPreviewList").innerHTML = tracks
+        .map(
+          (t, idx) =>
+            `<div class="dl-batch-preview-item">${String(idx + 1).padStart(2, "0")}. ${escapeHtml(t.singername)} — ${escapeHtml(t.songname)}</div>`
+        )
+        .join("");
+      $("dlModalRememberWrap").style.display = "none";
+      $("confirmDownloadModalBtn").textContent = `确认批量下载（${tracks.length} 首）`;
+    } else {
+      const track = tracks[0];
+      $("downloadModalTitle").textContent = "下载参数设置";
+      $("dlModalSummarySingle").style.display = "block";
+      $("dlModalSummaryBatch").style.display = "none";
+      $("dlModalSongName").textContent = track.songname;
+      $("dlModalArtistName").textContent = track.singername;
+      $("dlModalRememberWrap").style.display = "inline-flex";
+      $("confirmDownloadModalBtn").textContent = "确认开始下载";
+    }
+
     $("dlModalQualitySelect").value = state.prefs.quality;
     $("dlModalEmbedCheck").checked = state.prefs.embed;
     $("dlModalRememberCheck").checked = false;
@@ -448,14 +624,15 @@
 
   function closeDownloadModal() {
     $("downloadModal").classList.remove("open");
-    state.pendingDownloadTrack = null;
+    state.pendingDownloadTracks = [];
+    state.pendingDownloadSource = null;
   }
 
-  async function executeTrackDownload(track, quality, useElrc, embedLyrics) {
+  async function executeTrackDownload(track, quality, useElrc, embedLyrics, opts = {}) {
     const targetHash = pickHashForQuality(track, quality);
     if (!targetHash) {
-      showToast("该曲目缺少有效 Hash，无法下载", "error");
-      return;
+      if (!opts.silentToast) showToast("该曲目缺少有效 Hash，无法下载", "error");
+      return false;
     }
 
     try {
@@ -489,15 +666,20 @@
         });
         renderDownloadQueue();
         startQueuePolling();
-        showToast(
-          `已加入队列：${track.songname}（${useElrc ? "逐字 eLRC" : "逐句 LRC"}）`,
-          "success"
-        );
+        if (!opts.silentToast) {
+          showToast(
+            `已加入队列：${track.songname}（${useElrc ? "逐字 eLRC" : "逐句 LRC"}）`,
+            "success"
+          );
+        }
+        return true;
       } else {
-        showToast(res.message || "下载任务创建失败", "error");
+        if (!opts.silentToast) showToast(res.message || "下载任务创建失败", "error");
+        return false;
       }
     } catch (e) {
-      showToast(`下载请求异常：${e.message}`, "error");
+      if (!opts.silentToast) showToast(`下载请求异常：${e.message}`, "error");
+      return false;
     }
   }
 
@@ -616,40 +798,97 @@
   }
 
   // --------------------------------------------------------------------------
-  // Audio Playback & Real-Time Word-by-Word Karaoke Lyrics
+  // Audio Playback (with Adjustable Audition Quality) & Karaoke Lyrics
   // --------------------------------------------------------------------------
-  async function playOnlineTrack(track) {
-    if (!track) return;
-    const tryQualities = ["128", "320", state.prefs.quality];
-    let playUrl = "";
-    let usedQuality = "128";
+  function buildPlayFallbackOrder(preferred) {
+    const map = {
+      super: ["super", "high", "flac", "320", "128"],
+      high: ["high", "flac", "320", "128"],
+      flac: ["flac", "320", "128", "high"],
+      "320": ["320", "128", "flac"],
+      "128": ["128", "320", "flac"],
+    };
+    const base = map[preferred] || ["320", "128", "flac"];
+    return Array.from(new Set(base));
+  }
 
-    showToast(`正在加载试听：${track.songname}`, "info", 1600);
+  async function resolveStreamUrlForQuality(track, q) {
+    const hash = pickHashForQuality(track, q);
+    if (!hash) return "";
+    try {
+      const res = await apiPost("/api/forge_link", {
+        song_hash: hash,
+        hash,
+        album_id: track.album_id || 0,
+        album_audio_id: track.album_audio_id || 0,
+        quality: q,
+        singername: track.singername,
+        songname: track.songname,
+      });
+      if (res.status === "success" && res.download_url) {
+        return res.download_url;
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function updatePlayedQualityBadge(trackInfo) {
+    const tag = $("dockPlayedQualityTag");
+    if (!tag) return;
+    if (!trackInfo) {
+      tag.style.display = "none";
+      return;
+    }
+    if (trackInfo.isLocal) {
+      tag.textContent = "本地";
+      tag.className = "tag tag-jade dock-played-tag";
+      tag.style.display = "inline-flex";
+      return;
+    }
+    const q = trackInfo.playedQuality || state.prefs.playQuality || "128";
+    tag.textContent = QUALITY_SHORT_TAGS[q] || q.toUpperCase();
+    tag.className =
+      q === "high" || q === "super"
+        ? "tag tag-vermilion dock-played-tag"
+        : q === "flac"
+        ? "tag tag-brass dock-played-tag"
+        : "tag dock-played-tag";
+    tag.style.display = "inline-flex";
+  }
+
+  async function playOnlineTrack(track, forcedQuality = null) {
+    if (!track) return;
+    const preferred = forcedQuality || state.prefs.playQuality || "320";
+    const tryQualities = buildPlayFallbackOrder(preferred);
+    let playUrl = "";
+    let usedQuality = preferred;
+
+    showToast(
+      `正在加载 ${QUALITY_SHORT_TAGS[preferred] || preferred} 试听：${track.songname}`,
+      "info",
+      1700
+    );
 
     for (const q of tryQualities) {
-      const hash = pickHashForQuality(track, q);
-      if (!hash) continue;
-      try {
-        const res = await apiPost("/api/forge_link", {
-          song_hash: hash,
-          hash,
-          album_id: track.album_id || 0,
-          album_audio_id: track.album_audio_id || 0,
-          quality: q,
-          singername: track.singername,
-          songname: track.songname,
-        });
-        if (res.status === "success" && res.download_url) {
-          playUrl = res.download_url;
-          usedQuality = q;
-          break;
-        }
-      } catch (_) {}
+      const url = await resolveStreamUrlForQuality(track, q);
+      if (url) {
+        playUrl = url;
+        usedQuality = q;
+        break;
+      }
     }
 
     if (!playUrl) {
       showToast("未获取到可试听直链，请检查登录状态或账号 VIP", "error");
       return;
+    }
+
+    if (usedQuality !== preferred) {
+      showToast(
+        `「${track.songname}」暂无 ${QUALITY_SHORT_TAGS[preferred] || preferred} 试听权限，已自动切换为 ${QUALITY_SHORT_TAGS[usedQuality] || usedQuality}`,
+        "info",
+        3600
+      );
     }
 
     startAudioPlayback({
@@ -667,8 +906,70 @@
     });
   }
 
+  async function switchPlaybackQuality(newQuality) {
+    state.prefs.playQuality = newQuality;
+    savePrefs();
+
+    const cur = state.currentTrack;
+    if (!cur || cur.isLocal) {
+      showToast(
+        `在线试听音质已设为：${QUALITY_LABELS[newQuality] || newQuality}`,
+        "success",
+        2200
+      );
+      return;
+    }
+
+    if (cur.playedQuality === newQuality) return;
+    if (state.switchingQuality) return;
+    state.switchingQuality = true;
+
+    const targetLabel = QUALITY_LABELS[newQuality] || newQuality;
+    showToast(`正在切换试听音质至 ${targetLabel}...`, "info", 1800);
+
+    try {
+      const newUrl = await resolveStreamUrlForQuality(cur, newQuality);
+      if (!newUrl) {
+        showToast(
+          `当前曲目暂不支持 ${targetLabel} 试听（可能需要登录或 VIP），保持当前音质播放`,
+          "error",
+          3800
+        );
+        return;
+      }
+
+      const audio = $("audioPlayer");
+      const resumeTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const shouldResume = !audio.paused;
+
+      state.currentTrack.playUrl = newUrl;
+      state.currentTrack.playedQuality = newQuality;
+      updatePlayedQualityBadge(state.currentTrack);
+
+      const onMetaLoaded = () => {
+        audio.removeEventListener("loadedmetadata", onMetaLoaded);
+        try {
+          if (resumeTime > 0 && Number.isFinite(audio.duration) && resumeTime < audio.duration - 0.5) {
+            audio.currentTime = resumeTime;
+          }
+        } catch (_) {}
+        if (shouldResume) {
+          audio.play().catch((err) => {
+            showToast(`切换音质后恢复播放失败：${err.message}`, "error");
+          });
+        }
+      };
+      audio.addEventListener("loadedmetadata", onMetaLoaded);
+      audio.src = newUrl;
+      audio.load();
+      showToast(`已切换为 ${targetLabel} 试听`, "success", 2400);
+    } finally {
+      state.switchingQuality = false;
+    }
+  }
+
   function playLocalAudio(asset) {
-    const url = `/api/play_local?path=${encodeURIComponent(asset.audio_path)}`;
+    const url = resolveApiUrl(`/api/play_local?path=${encodeURIComponent(asset.audio_path)}`);
     const parts = (asset.name || "").split(" - ");
     const singername = parts.length > 1 ? parts[0].trim() : "本地曲库";
     const songname = parts.length > 1 ? parts.slice(1).join(" - ").trim() : asset.name;
@@ -705,9 +1006,10 @@
     $("karaokeSongTitle").textContent = trackInfo.songname || "未知歌曲";
     $("karaokeSongArtist").textContent = trackInfo.singername || "未知歌手";
     $("dockDownloadNowBtn").disabled = Boolean(trackInfo.isLocal);
+    updatePlayedQualityBadge(trackInfo);
 
     const coverSrc = trackInfo.cover
-      ? `/api/cover_proxy?url=${encodeURIComponent(trackInfo.cover)}`
+      ? resolveApiUrl(`/api/cover_proxy?url=${encodeURIComponent(trackInfo.cover)}`)
       : "";
     if (coverSrc) {
       $("dockCoverImg").src = coverSrc;
@@ -938,7 +1240,7 @@
             .replace(/\{size\}/gi, "200")
             .replace(/^http:/, "https:");
           const thumbHtml = /^https?:\/\//i.test(pic)
-            ? `<img class="playlist-thumb" src="/api/cover_proxy?url=${encodeURIComponent(pic)}" alt="" />`
+            ? `<img class="playlist-thumb" src="${escapeHtml(resolveApiUrl(`/api/cover_proxy?url=${encodeURIComponent(pic)}`))}" alt="" />`
             : `<div class="playlist-thumb" style="display:grid;place-items:center;font-family:var(--font-serif);font-weight:700;color:var(--ink-2);">${escapeHtml(name.charAt(0) || "♪")}</div>`;
           return `
             <button class="playlist-card ${String(id) === String(state.selectedPlaylistId) ? "active" : ""}" data-pl-id="${escapeHtml(id)}" data-pl-idx="${idx}">
@@ -957,12 +1259,13 @@
 
   async function loadPlaylistTracks(listId) {
     state.selectedPlaylistId = listId;
+    state.selectedPlaylistTracks.clear();
     document.querySelectorAll(".playlist-card").forEach((el) => {
       el.classList.toggle("active", el.dataset.plId === String(listId));
     });
 
     $("playlistTracksBody").innerHTML = `<div class="empty-state"><p class="empty-state-title">正在读取歌单曲目...</p></div>`;
-    $("batchDownloadPlaylistBtn").disabled = true;
+    syncSelectionUI();
 
     try {
       const res = await apiJson(`/api/playlist/tracks?listid=${encodeURIComponent(listId)}&page=1&pagesize=100`);
@@ -975,9 +1278,9 @@
         [];
       state.playlistTracks = (Array.isArray(list) ? list : []).map((item, i) => normalizeTrack(item, i + 1));
       renderTrackLedger($("playlistTracksBody"), state.playlistTracks, "playlist");
-      $("batchDownloadPlaylistBtn").disabled = state.playlistTracks.length === 0;
     } catch (e) {
       $("playlistTracksBody").innerHTML = `<div class="empty-state"><p class="empty-state-title">读取失败</p><p class="empty-state-sub">${escapeHtml(e.message)}</p></div>`;
+      syncSelectionUI();
     }
   }
 
@@ -1229,7 +1532,7 @@
     $("studioNoteInput").value = state.studio.note;
 
     if (track.cover) {
-      loadStudioCover(`/api/cover_proxy?url=${encodeURIComponent(track.cover)}`);
+      loadStudioCover(resolveApiUrl(`/api/cover_proxy?url=${encodeURIComponent(track.cover)}`));
     } else {
       state.studio.coverImg = null;
       state.studio.coverUrl = "";
@@ -1657,6 +1960,21 @@
     return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
   }
 
+  function drawAiBackgroundLayer(ctx, W, H, pal, x = 0, y = 0, w = W, h = H) {
+    const s = state.studio;
+    if (!s.aiBgImg) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    drawCoverImageCropped(ctx, s.aiBgImg, x, y, w, h);
+    const veilAlpha = Math.max(0.1, Math.min(0.92, (Number(s.aiBgDim) || 58) / 100));
+    ctx.globalAlpha = veilAlpha;
+    ctx.fillStyle = pal.bg || (pal.isDark ? "#161413" : "#F5EFE4");
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+
   function renderLyricCard(targetCanvas = null, scaleMultiplier = 1) {
     const s = state.studio;
     const [baseW, baseH] = STUDIO_RATIOS[s.ratio] || STUDIO_RATIOS["3:4"];
@@ -1669,9 +1987,12 @@
       canvas.height = H;
     }
 
-    if (!targetCanvas) {
+    if (!targetCanvas && s.stageMode === "canvas") {
       $("studioCanvasDimTag").textContent = `${baseW} × ${baseH} px`;
       $("studioTemplateTag").textContent = TEMPLATE_NAMES[s.template] || s.template;
+      $("studioColorHint").textContent = s.aiBgImg
+        ? "AI 意境底图 + 矢量高清排版"
+        : "实时矢量级 Canvas 渲染";
     }
 
     const ctx = canvas.getContext("2d");
@@ -1718,6 +2039,7 @@
     bgGrad.addColorStop(1, pal.bgAlt);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+    drawAiBackgroundLayer(ctx, W, H, pal);
 
     // Double museum hairline border
     const frameInset = Math.round(M * 0.48);
@@ -1836,6 +2158,7 @@
     grad.addColorStop(1, darkPal.bg);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+    drawAiBackgroundLayer(ctx, W, H, darkPal);
 
     // Subtle sleeve inner border
     ctx.strokeStyle = "rgba(255,255,255,0.09)";
@@ -1912,6 +2235,7 @@
     bgGrad.addColorStop(1, pal.bgAlt);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+    drawAiBackgroundLayer(ctx, W, H, pal);
 
     // Traditional book-page border (四周双边)
     const outerM = Math.round(M * 0.52);
@@ -2049,8 +2373,10 @@
     drawOrb(W * 0.22, H * 0.24, Math.max(W, H) * 0.65, ext.accent || "#B83A2A", 0.55);
     drawOrb(W * 0.82, H * 0.72, Math.max(W, H) * 0.68, ext.bgAlt || "#4A3228", 0.75);
 
-    // Soft blurred cover atmosphere if cover is present
-    if (s.coverImg) {
+    // Soft blurred cover atmosphere if cover is present (or crisp AI art background)
+    if (s.aiBgImg) {
+      drawAiBackgroundLayer(ctx, W, H, { bg: "#141110", isDark: true });
+    } else if (s.coverImg) {
       ctx.save();
       ctx.globalAlpha = 0.22;
       ctx.filter = "blur(64px)";
@@ -2153,6 +2479,7 @@
     const s = state.studio;
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, W, H);
+    drawAiBackgroundLayer(ctx, W, H, pal);
 
     // Bold Swiss color block along top golden proportion (38.2% accent stripe)
     const headerBandH = Math.round(H * 0.14);
@@ -2240,6 +2567,7 @@
     ctx.fillStyle = pal.bg;
     ctx.fillRect(matM, matM, W - matM * 2, H - matM * 2);
     ctx.restore();
+    drawAiBackgroundLayer(ctx, W, H, pal, matM, matM, W - matM * 2, H - matM * 2);
 
     const innerM = matM + Math.round(M * 0.72);
     const isWide = W > H * 1.15;
@@ -2348,8 +2676,824 @@
     });
   }
 
+  // ==========================================================================
+  // AI IMAGE GENERATION LYRIC CARD ENGINE (Pure Frontend API Connector)
+  // ==========================================================================
+
+  const AI_PRESETS = {
+    openai: {
+      protocol: "openai_images",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-image-1",
+    },
+    siliconflow: {
+      protocol: "openai_images",
+      baseUrl: "https://api.siliconflow.cn/v1",
+      model: "Qwen/Qwen-Image",
+    },
+    ark: {
+      protocol: "openai_images",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+      model: "doubao-seedream-3-0-t2i-250415",
+    },
+    gemini: {
+      protocol: "gemini_native",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      model: "gemini-2.5-flash-image",
+    },
+    openrouter: {
+      protocol: "openai_chat",
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: "google/gemini-2.5-flash-image-preview",
+    },
+  };
+
+  const AI_STYLE_PROMPTS = {
+    ink_wash:
+      "Traditional East Asian ink-wash painting (水墨留白) on warm handmade Xuan cotton paper, distant misty mountains, subtle gold-leaf flecks, poetic negative space, vermilion seal accent, refined museum print aesthetic",
+    film_photo:
+      "35mm analog cinema photography, subtle Kodak Portra / Cinestill halation and fine film grain, moody nostalgic lighting inspired by Wong Kar-wai and Shunji Iwai, shallow depth of field, atmospheric bokeh",
+    oil_impasto:
+      "Impressionist oil painting texture, rich luminous brushwork inspired by Monet and Turner, soft golden twilight glow, tactile canvas weave, poetic color harmony",
+    anime_shinkai:
+      "Japanese lyrical anime illustration in the spirit of Makoto Shinkai, translucent sunlit clouds, shimmering water reflections, emotional pastel twilight palette, crisp delicate detailing",
+    minimal_editorial:
+      "Minimalist Swiss editorial poster art, refined architectural geometry, tactile matte archival paper grain, understated warm neutral palette with one bold vermilion accent",
+    cyber_dream:
+      "Dreamy midnight vinyl listening room atmosphere, rainy neon reflections on glass, deep obsidian and amber cinematic palette, subtle analog glow, moody modern album artwork",
+  };
+
+  const TEMPLATE_STYLE_PROMPTS = {
+    letterpress:
+      "Archival East Asian letterpress poetry card on warm cream cotton rag paper, fine hairline borders, delicate botanical ink wash shadow, museum editorial typography, small carved vermilion red seal stamp",
+    vinyl:
+      "Audiophile dark vinyl record sleeve poster, deep matte charcoal texture, warm brass accents, subtle vinyl record groove sheen, moody nocturnal lighting, high-end indie album typography",
+    vertical:
+      "Classical Chinese vertical scroll poetry poster (东方竖排宣纸词笺), warm aged Xuan paper texture, faint vertical ruling lines (乌丝栏), generous sky margin whitespace, refined Song-style serif calligraphy, vermilion seal",
+    chromatic:
+      "35mm chromatic analog film poster, dreamy blurred color-field aura glow, subtle film grain and frame rebate marks, atmospheric dark vignette, poetic cinema subtitle aesthetic",
+    swiss:
+      "Swiss Bauhaus asymmetric editorial poster, structured golden-ratio grid, warm off-white matte stock, bold geometric color accent band, clean modernist typography",
+    gallery:
+      "Contemporary art gallery exhibition placard, recessed ivory museum mat board with soft natural gallery shadow, serene minimalist fine-art composition, understated archival typography",
+  };
+
+  function persistAiConfig() {
+    try {
+      localStorage.setItem(STORAGE.AI_CONFIG, JSON.stringify(state.studio.aiConfig));
+    } catch (_) {}
+    syncAiConfigUI();
+  }
+
+  function syncAiConfigUI() {
+    const cfg = state.studio.aiConfig;
+    if ($("aiProtocolSelect")) $("aiProtocolSelect").value = cfg.protocol || "openai_images";
+    if ($("aiBaseUrlInput")) $("aiBaseUrlInput").value = cfg.baseUrl || "";
+    if ($("aiApiKeyInput")) $("aiApiKeyInput").value = cfg.apiKey || "";
+    if ($("aiModelInput")) $("aiModelInput").value = cfg.model || "";
+    if ($("aiSizeSelect")) $("aiSizeSelect").value = cfg.size || "auto";
+    if ($("aiStyleSelect")) $("aiStyleSelect").value = cfg.style || "auto";
+    if ($("aiUseCoverRefCheck")) $("aiUseCoverRefCheck").checked = Boolean(cfg.useCoverRef);
+
+    $("aiGenModeGroup")
+      ?.querySelectorAll("[data-ai-mode]")
+      .forEach((b) => b.classList.toggle("active", b.dataset.aiMode === (cfg.genMode || "full_card")));
+
+    const isReady = Boolean(cfg.baseUrl?.trim() && cfg.apiKey?.trim() && cfg.model?.trim());
+    const tag = $("aiConfigStatusTag");
+    if (tag) {
+      if (isReady) {
+        tag.textContent = `已就绪 · ${cfg.model.trim().slice(0, 22)}`;
+        tag.className = "tag tag-jade";
+      } else {
+        tag.textContent = "未配置 API";
+        tag.className = "tag";
+      }
+    }
+    if ($("aiConfigSummaryHint")) {
+      $("aiConfigSummaryHint").textContent = isReady
+        ? `${cfg.protocol} · 点击修改`
+        : "首次使用请填写 API 地址与密钥";
+    }
+    if ($("studioAiBgMaskRow")) {
+      $("studioAiBgMaskRow").style.display = state.studio.aiBgImg ? "flex" : "none";
+    }
+    if ($("studioAiBgDimRange")) $("studioAiBgDimRange").value = String(state.studio.aiBgDim);
+    if ($("studioAiBgDimVal")) $("studioAiBgDimVal").textContent = `${state.studio.aiBgDim}%`;
+  }
+
+  function setAiStatusBanner(message = "", type = "info") {
+    const box = $("aiStatusBanner");
+    if (!box) return;
+    if (!message) {
+      box.style.display = "none";
+      box.textContent = "";
+      return;
+    }
+    box.className = `ai-status-banner ${type}`;
+    box.textContent = message;
+    box.style.display = "block";
+  }
+
+  function getActiveAiItem() {
+    const s = state.studio;
+    if (!s.aiHistory.length) return null;
+    return s.aiHistory.find((item) => item.id === s.aiActiveId) || s.aiHistory[0];
+  }
+
+  function setStudioStageMode(mode) {
+    const s = state.studio;
+    s.stageMode = mode === "ai" ? "ai" : "canvas";
+
+    $("studioStageModeGroup")
+      ?.querySelectorAll("[data-stage-mode]")
+      .forEach((b) => b.classList.toggle("active", b.dataset.stageMode === s.stageMode));
+
+    const activeAi = getActiveAiItem();
+    const isAi = s.stageMode === "ai";
+
+    if ($("lyricCardCanvas")) $("lyricCardCanvas").style.display = isAi ? "none" : "block";
+    if ($("studioAiStageWrap")) $("studioAiStageWrap").style.display = isAi ? "flex" : "none";
+    if ($("studioExportScaleWrap")) $("studioExportScaleWrap").style.display = isAi ? "none" : "flex";
+    if ($("studioAiReadyDot")) $("studioAiReadyDot").style.display = activeAi ? "inline-block" : "none";
+
+    if (isAi) {
+      const imgEl = $("studioAiPreviewImg");
+      const emptyEl = $("studioAiEmptyHint");
+      const quickEl = $("studioAiQuickActions");
+      if (activeAi) {
+        imgEl.src = activeAi.dataUrl || activeAi.url;
+        imgEl.style.display = "block";
+        emptyEl.style.display = "none";
+        if (quickEl) quickEl.style.display = "flex";
+        $("studioCanvasDimTag").textContent = activeAi.ratio || s.ratio;
+        $("studioTemplateTag").textContent = activeAi.mode === "art_bg" ? "AI 意境底图" : "AI 整卡海报";
+        $("studioColorHint").textContent = `模型：${activeAi.model || "AI Image"}`;
+      } else {
+        imgEl.style.display = "none";
+        emptyEl.style.display = s.aiGenerating ? "none" : "block";
+        if (quickEl) quickEl.style.display = "none";
+        $("studioCanvasDimTag").textContent = s.ratio;
+        $("studioTemplateTag").textContent = "AI 生图待命";
+        $("studioColorHint").textContent = "在右侧配置生图模型 API 即可创作";
+      }
+    } else {
+      if ($("studioAiQuickActions")) $("studioAiQuickActions").style.display = "none";
+      renderLyricCard();
+    }
+  }
+
+  function renderAiHistoryStrip() {
+    const strip = $("studioAiHistoryStrip");
+    if (!strip) return;
+    const list = state.studio.aiHistory;
+    if (!list.length) {
+      strip.style.display = "none";
+      strip.innerHTML = "";
+      return;
+    }
+    strip.style.display = "flex";
+    strip.innerHTML = list
+      .map((item) => {
+        const isActive = item.id === state.studio.aiActiveId;
+        const badge = item.mode === "art_bg" ? "底图" : "整卡";
+        return `
+          <button type="button" class="ai-hist-item ${isActive ? "active" : ""}" data-ai-hist-id="${escapeHtml(item.id)}" title="${escapeHtml(item.model || "AI 作品")} (${badge})">
+            <img src="${escapeHtml(item.dataUrl || item.url)}" alt="AI 词笺历史" />
+            <span class="ai-hist-badge">${badge}</span>
+          </button>`;
+      })
+      .join("");
+  }
+
+  function buildAiLyricPrompt() {
+    const s = state.studio;
+    const cfg = s.aiConfig;
+    const lines = s.customLines.map((l) => l.trim()).filter(Boolean);
+    const safeLines = lines.length ? lines : ["山河远阔，人间烟火", "无一是你，无一不是你"];
+    const lyricBlock = safeLines.join("\n");
+    const styleDesc =
+      cfg.style && cfg.style !== "auto" && AI_STYLE_PROMPTS[cfg.style]
+        ? AI_STYLE_PROMPTS[cfg.style]
+        : TEMPLATE_STYLE_PROMPTS[s.template] || TEMPLATE_STYLE_PROMPTS.letterpress;
+
+    const ratioHint = {
+      "3:4": "vertical 3:4 art poster layout",
+      "1:1": "balanced 1:1 square album card layout",
+      "4:5": "vertical 4:5 editorial magazine card layout",
+      "9:16": "tall 9:16 mobile wallpaper poster layout",
+      "16:9": "cinematic 16:9 widescreen frame layout",
+    }[s.ratio] || "vertical 3:4 art poster layout";
+
+    const title = (s.title || "无题").trim();
+    const artist = (s.artist || "").trim();
+    const note = (s.note || "").trim();
+    const seal = (s.sealText || "乐笺").trim();
+
+    if (cfg.genMode === "art_bg") {
+      return [
+        `Create a museum-quality poetic illustration background inspired by the song "${title}"${artist ? ` by ${artist}` : ""} and these lyrics:`,
+        lyricBlock,
+        `Visual direction: ${styleDesc}.`,
+        `Composition: ${ratioHint}, generous calm breathing whitespace in the center/upper area suitable for overlaying fine lyric typography later, balanced light and atmosphere, high aesthetic restraint.`,
+        `STRICT REQUIREMENT: Pure visual artwork ONLY. Absolutely NO text, NO Chinese characters, NO English letters, NO numbers, NO watermarks, NO logos, NO signatures.`,
+      ].join("\n\n");
+    }
+
+    const colophon = [
+      `Song title: 《${title}》`,
+      artist ? `Artist: ${artist}` : "",
+      note ? `Subtitle: ${note}` : "",
+      s.showSeal && seal ? `Small subtle red vermilion seal stamp: ${seal}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+
+    return [
+      `Design an exquisite, museum-grade artistic lyric card poster (${ratioHint}).`,
+      `Visual aesthetic: ${styleDesc}.`,
+      `Render the following exact lyrics prominently with crisp, accurate, legible typography, elegant spacing, and harmonious negative space (do not misspell, alter, or duplicate any characters):`,
+      `"""\n${lyricBlock}\n"""`,
+      `Bottom metadata colophon (smaller refined typography): ${colophon}.`,
+      `Requirements: follow golden-ratio visual balance, high contrast between text and backdrop for effortless readability, refined archival print craft, no messy artifacts or gibberish characters.`,
+    ].join("\n\n");
+  }
+
+  function resolveOpenAiImageSize(ratio, model, sizePref) {
+    if (sizePref === "omit") return null;
+    if (sizePref && sizePref !== "auto") return sizePref;
+
+    const m = String(model || "").toLowerCase();
+    const isWide = ratio === "16:9";
+    const isSquare = ratio === "1:1";
+
+    if (m.includes("dall-e-3")) {
+      if (isSquare) return "1024x1024";
+      return isWide ? "1792x1024" : "1024x1792";
+    }
+    if (m.includes("gpt-image")) {
+      if (isSquare) return "1024x1024";
+      return isWide ? "1536x1024" : "1024x1536";
+    }
+    if (m.includes("flux") || m.includes("qwen") || m.includes("kolors") || m.includes("sd")) {
+      if (isSquare) return "1024x1024";
+      if (ratio === "9:16") return "720x1280";
+      if (isWide) return "1280x720";
+      return "768x1024";
+    }
+    if (isSquare) return "1024x1024";
+    return isWide ? "1536x1024" : "1024x1536";
+  }
+
+  function getStudioCoverDataUrl(maxDim = 512) {
+    const img = state.studio.coverImg;
+    if (!img) return null;
+    try {
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return null;
+      const scale = Math.min(1, maxDim / Math.max(iw, ih));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(iw * scale));
+      c.height = Math.max(1, Math.round(ih * scale));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.86);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function normalizeOpenAiEndpoint(baseUrl, suffix) {
+    const clean = String(baseUrl || "").trim().replace(/\/+$/, "");
+    if (!clean) return "";
+    if (clean.endsWith(suffix)) return clean;
+    if (suffix === "/images/generations" && /\/images\/(generations|edits)$/.test(clean)) return clean;
+    if (suffix === "/chat/completions" && /\/chat\/completions$/.test(clean)) return clean;
+    if (/\/v\d+[a-z0-9-]*$/i.test(clean)) return `${clean}${suffix}`;
+    return `${clean}/v1${suffix}`;
+  }
+
+  function extractImageFromTextContent(text) {
+    const str = String(text || "");
+    const dataUriMatch = str.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/);
+    if (dataUriMatch) {
+      return { dataUrl: dataUriMatch[0].replace(/\s+/g, "") };
+    }
+    const mdImgMatch = str.match(/!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i);
+    if (mdImgMatch) {
+      return { url: mdImgMatch[1] };
+    }
+    const bareUrlMatch = str.match(/https?:\/\/[^\s"'<>)]+\.(?:png|jpe?g|webp|gif)(?:\?[^\s"'<>)]*)?/i);
+    if (bareUrlMatch) {
+      return { url: bareUrlMatch[0] };
+    }
+    return null;
+  }
+
+  function extractImageFromGenericJson(data) {
+    if (!data || typeof data !== "object") return null;
+
+    // 1. OpenAI Images / SiliconFlow / Volcengine Ark / ModelScope style
+    const arrays = [data.data, data.images, data.output?.results, data.result?.images];
+    for (const arr of arrays) {
+      if (Array.isArray(arr) && arr.length > 0) {
+        const first = arr[0];
+        if (typeof first === "string") {
+          if (first.startsWith("data:image/")) return { dataUrl: first };
+          if (/^https?:\/\//i.test(first)) return { url: first };
+          if (first.length > 200) return { dataUrl: `data:image/png;base64,${first}` };
+        }
+        if (first && typeof first === "object") {
+          if (first.b64_json) return { dataUrl: `data:image/png;base64,${first.b64_json}` };
+          if (first.base64) return { dataUrl: `data:image/png;base64,${first.base64}` };
+          if (first.url) {
+            return first.url.startsWith("data:image/") ? { dataUrl: first.url } : { url: first.url };
+          }
+          if (first.image_url?.url) {
+            const u = first.image_url.url;
+            return u.startsWith("data:image/") ? { dataUrl: u } : { url: u };
+          }
+        }
+      }
+    }
+
+    // 2. Gemini native generateContent & Imagen predict
+    const parts = data.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) {
+      for (const p of parts) {
+        const inline = p?.inlineData || p?.inline_data;
+        if (inline?.data) {
+          const mime = inline.mimeType || inline.mime_type || "image/png";
+          return { dataUrl: `data:${mime};base64,${inline.data}` };
+        }
+      }
+    }
+    if (Array.isArray(data.predictions) && data.predictions[0]?.bytesBase64Encoded) {
+      const mime = data.predictions[0].mimeType || "image/png";
+      return { dataUrl: `data:${mime};base64,${data.predictions[0].bytesBase64Encoded}` };
+    }
+
+    // 3. OpenAI Chat Completions multimodal / OpenRouter image output
+    const msg = data.choices?.[0]?.message;
+    if (msg) {
+      if (Array.isArray(msg.images)) {
+        for (const im of msg.images) {
+          const u = im?.image_url?.url || im?.url || (typeof im === "string" ? im : "");
+          if (u) return u.startsWith("data:image/") ? { dataUrl: u } : { url: u };
+          if (im?.b64_json) return { dataUrl: `data:image/png;base64,${im.b64_json}` };
+        }
+      }
+      if (Array.isArray(msg.content)) {
+        for (const part of msg.content) {
+          if (part?.image_url?.url) {
+            const u = part.image_url.url;
+            return u.startsWith("data:image/") ? { dataUrl: u } : { url: u };
+          }
+          const inline = part?.inline_data || part?.inlineData;
+          if (inline?.data) {
+            const mime = inline.mime_type || inline.mimeType || "image/png";
+            return { dataUrl: `data:${mime};base64,${inline.data}` };
+          }
+          if (part?.b64_json) return { dataUrl: `data:image/png;base64,${part.b64_json}` };
+          if (typeof part?.text === "string") {
+            const found = extractImageFromTextContent(part.text);
+            if (found) return found;
+          }
+        }
+      }
+      if (typeof msg.content === "string") {
+        const found = extractImageFromTextContent(msg.content);
+        if (found) return found;
+      }
+    }
+
+    // 4. Direct top-level fields
+    if (typeof data.image === "string") {
+      return data.image.startsWith("data:image/")
+        ? { dataUrl: data.image }
+        : /^https?:\/\//i.test(data.image)
+        ? { url: data.image }
+        : { dataUrl: `data:image/png;base64,${data.image}` };
+    }
+    if (typeof data.url === "string" && /^https?:\/\//i.test(data.url)) {
+      return { url: data.url };
+    }
+    return null;
+  }
+
+  async function callOpenAiImagesApi(cfg, prompt, ratio, signal) {
+    const endpoint =
+      cfg.protocol === "custom"
+        ? cfg.baseUrl.trim()
+        : normalizeOpenAiEndpoint(cfg.baseUrl, "/images/generations");
+    const size = resolveOpenAiImageSize(ratio, cfg.model, cfg.size);
+    const body = {
+      model: cfg.model.trim(),
+      prompt,
+      n: 1,
+    };
+    if (size) body.size = size;
+
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.apiKey.trim()}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+    const rawText = await resp.text();
+    let json = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch (_) {}
+
+    if (!resp.ok) {
+      const errDetail = json?.error?.message || json?.message || rawText.slice(0, 240);
+      throw new Error(`HTTP ${resp.status}: ${errDetail}`);
+    }
+    const found = extractImageFromGenericJson(json);
+    if (!found) {
+      throw new Error("接口返回成功，但未能从中解析出图片数据（请检查模型是否支持生图或切换协议）");
+    }
+    return found;
+  }
+
+  async function callOpenAiChatImageApi(cfg, prompt, ratio, coverDataUrl, signal) {
+    const endpoint =
+      cfg.protocol === "custom"
+        ? cfg.baseUrl.trim()
+        : normalizeOpenAiEndpoint(cfg.baseUrl, "/chat/completions");
+
+    const content = coverDataUrl
+      ? [
+          { type: "text", text: `${prompt}\n\nUse the attached album cover image as subtle color palette and mood inspiration.` },
+          { type: "image_url", image_url: { url: coverDataUrl } },
+        ]
+      : prompt;
+
+    const body = {
+      model: cfg.model.trim(),
+      messages: [{ role: "user", content }],
+    };
+    if (endpoint.includes("openrouter.ai")) {
+      body.modalities = ["image", "text"];
+      body.image_config = { aspect_ratio: ratio };
+    }
+
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.apiKey.trim()}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+    const rawText = await resp.text();
+    let json = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch (_) {}
+
+    if (!resp.ok) {
+      const errDetail = json?.error?.message || json?.message || rawText.slice(0, 240);
+      throw new Error(`HTTP ${resp.status}: ${errDetail}`);
+    }
+    const found = extractImageFromGenericJson(json);
+    if (!found) {
+      const replyPreview =
+        typeof json?.choices?.[0]?.message?.content === "string"
+          ? json.choices[0].message.content.slice(0, 140)
+          : "";
+      throw new Error(
+        `模型未返回图片${replyPreview ? `（文本回复：${replyPreview}）` : "，请确认所填模型具备图像生成能力"}`
+      );
+    }
+    return found;
+  }
+
+  async function callGeminiNativeImageApi(cfg, prompt, ratio, coverDataUrl, signal) {
+    const base = (cfg.baseUrl || "https://generativelanguage.googleapis.com")
+      .trim()
+      .replace(/\/+$/, "");
+    const model = cfg.model.trim();
+    const apiKey = cfg.apiKey.trim();
+
+    if (/^imagen/i.test(model)) {
+      const endpoint = `${base}/v1beta/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instances: [{ prompt }],
+          parameters: { sampleCount: 1, aspectRatio: ratio },
+        }),
+        signal,
+      });
+      const rawText = await resp.text();
+      let json = null;
+      try {
+        json = JSON.parse(rawText);
+      } catch (_) {}
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}: ${json?.error?.message || rawText.slice(0, 240)}`);
+      }
+      const found = extractImageFromGenericJson(json);
+      if (!found) throw new Error("Imagen 接口未返回图片数据");
+      return found;
+    }
+
+    const endpoint = base.includes(":generateContent")
+      ? `${base}${base.includes("?") ? "&" : "?"}key=${encodeURIComponent(apiKey)}`
+      : `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const parts = [{ text: prompt }];
+    if (coverDataUrl) {
+      const m = coverDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (m) {
+        parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+      }
+    }
+
+    const sendReq = async (includeImageConfig) => {
+      const generationConfig = { responseModalities: ["TEXT", "IMAGE"] };
+      if (includeImageConfig) {
+        generationConfig.imageConfig = { aspectRatio: ratio };
+      }
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts }],
+          generationConfig,
+        }),
+        signal,
+      });
+      const rawText = await resp.text();
+      let json = null;
+      try {
+        json = JSON.parse(rawText);
+      } catch (_) {}
+      return { resp, rawText, json };
+    };
+
+    let result = await sendReq(true);
+    if (
+      !result.resp.ok &&
+      result.resp.status === 400 &&
+      /imageConfig|aspectRatio|Unknown name/i.test(result.rawText)
+    ) {
+      result = await sendReq(false);
+    }
+
+    if (!result.resp.ok) {
+      throw new Error(
+        `HTTP ${result.resp.status}: ${result.json?.error?.message || result.rawText.slice(0, 240)}`
+      );
+    }
+    const found = extractImageFromGenericJson(result.json);
+    if (!found) {
+      const textReply = result.json?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || "")
+        .join(" ")
+        .trim()
+        .slice(0, 140);
+      throw new Error(
+        `Gemini 未返回图像${textReply ? `（模型返回：${textReply}）` : "，请确认模型支持图像输出"}`
+      );
+    }
+    return found;
+  }
+
+  async function resolveAiResultToDataUrl(result) {
+    if (result.dataUrl) return result.dataUrl;
+    if (!result.url) throw new Error("未获得有效图片地址");
+
+    // Try existing backend cover_proxy first so image can be drawn to Canvas without CORS taint
+    const candidates = [
+      resolveApiUrl(`/api/cover_proxy?url=${encodeURIComponent(result.url)}`),
+      result.url,
+    ];
+    for (const candidateUrl of candidates) {
+      try {
+        const resp = await fetch(candidateUrl);
+        if (!resp.ok) continue;
+        const blob = await resp.blob();
+        if (!blob || blob.size === 0) continue;
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+        if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
+          return dataUrl;
+        }
+      } catch (_) {}
+    }
+    return result.url;
+  }
+
+  function applyAiImageAsCanvasBg(srcUrl) {
+    if (!srcUrl) return;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      state.studio.aiBgImg = img;
+      state.studio.aiBgUrl = srcUrl;
+      syncAiConfigUI();
+      setStudioStageMode("canvas");
+      renderLyricCard();
+      showToast("已将 AI 图像设为词笺艺术底图，可调节柔化遮罩滑块", "success");
+    };
+    img.onerror = () => {
+      showToast("无法将此远程图片载入 Canvas（可能受跨域限制）", "error");
+    };
+    img.src = srcUrl;
+  }
+
+  function applyAiImageAsCover(srcUrl) {
+    if (!srcUrl) return;
+    if (state.studio.coverStyle === "none") {
+      state.studio.coverStyle = "square";
+      if ($("studioCoverStyleSelect")) $("studioCoverStyleSelect").value = "square";
+    }
+    loadStudioCover(srcUrl);
+    setStudioStageMode("canvas");
+    showToast("已将 AI 图像应用为词笺封面图", "success");
+  }
+
+  function readAiConfigFromInputs() {
+    const cfg = state.studio.aiConfig;
+    cfg.protocol = $("aiProtocolSelect")?.value || "openai_images";
+    cfg.baseUrl = ($("aiBaseUrlInput")?.value || "").trim();
+    cfg.apiKey = ($("aiApiKeyInput")?.value || "").trim();
+    cfg.model = ($("aiModelInput")?.value || "").trim();
+    cfg.size = $("aiSizeSelect")?.value || "auto";
+    cfg.style = $("aiStyleSelect")?.value || "auto";
+    cfg.useCoverRef = Boolean($("aiUseCoverRefCheck")?.checked);
+    return cfg;
+  }
+
+  async function generateAiLyricCard() {
+    if (state.studio.aiGenerating) return;
+
+    const cfg = readAiConfigFromInputs();
+    if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) {
+      if ($("aiApiConfigDetails")) $("aiApiConfigDetails").open = true;
+      setAiStatusBanner("请先完整填写 API 地址、API Key 与生图模型名称（可使用上方快捷预设）", "error");
+      showToast("请先配置生图模型 API 参数", "error");
+      return;
+    }
+    persistAiConfig();
+
+    let prompt = ($("aiPromptTextarea")?.value || "").trim();
+    if (!prompt) {
+      prompt = buildAiLyricPrompt();
+      if ($("aiPromptTextarea")) $("aiPromptTextarea").value = prompt;
+    }
+
+    const controller = new AbortController();
+    state.studio.aiGenerating = true;
+    state.studio.aiAbortController = controller;
+
+    $("aiGenerateBtn").disabled = true;
+    $("aiGenerateBtn").textContent = "正在绘制歌词卡...";
+    $("aiCancelGenBtn").style.display = "inline-flex";
+    setAiStatusBanner(`正在请求 ${cfg.model} 生成${cfg.genMode === "art_bg" ? "意境底图" : "艺术歌词卡"}...`, "info");
+
+    setStudioStageMode("ai");
+    if ($("studioAiEmptyHint")) $("studioAiEmptyHint").style.display = "none";
+    if ($("studioAiLoadingOverlay")) $("studioAiLoadingOverlay").style.display = "flex";
+    if ($("studioAiLoadingText")) {
+      $("studioAiLoadingText").textContent =
+        cfg.genMode === "art_bg"
+          ? `正在用 ${cfg.model} 绘制意境底图...`
+          : `正在用 ${cfg.model} 绘制完整艺术歌词卡...`;
+    }
+
+    try {
+      const coverDataUrl = cfg.useCoverRef ? getStudioCoverDataUrl(512) : null;
+      const ratio = state.studio.ratio || "3:4";
+      let rawResult = null;
+
+      if (cfg.protocol === "gemini_native") {
+        rawResult = await callGeminiNativeImageApi(cfg, prompt, ratio, coverDataUrl, controller.signal);
+      } else if (cfg.protocol === "openai_chat") {
+        rawResult = await callOpenAiChatImageApi(cfg, prompt, ratio, coverDataUrl, controller.signal);
+      } else {
+        rawResult = await callOpenAiImagesApi(cfg, prompt, ratio, controller.signal);
+      }
+
+      const dataUrl = await resolveAiResultToDataUrl(rawResult);
+      const item = {
+        id: `ai_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        url: rawResult.url || dataUrl,
+        dataUrl,
+        mode: cfg.genMode || "full_card",
+        model: cfg.model,
+        style: cfg.style,
+        ratio,
+        prompt,
+      };
+
+      state.studio.aiHistory.unshift(item);
+      if (state.studio.aiHistory.length > 8) state.studio.aiHistory.pop();
+      state.studio.aiActiveId = item.id;
+      renderAiHistoryStrip();
+
+      if (cfg.genMode === "art_bg") {
+        applyAiImageAsCanvasBg(dataUrl);
+        setAiStatusBanner("意境底图生成完成，已自动叠入乐笺高清矢量排版！", "success");
+      } else {
+        setStudioStageMode("ai");
+        setAiStatusBanner("AI 歌词卡生成完成！可直接点击右上角「导出高清 PNG」或「复制图片」。", "success");
+        showToast("AI 歌词卡生成成功", "success");
+      }
+      if ($("aiApiConfigDetails")) $("aiApiConfigDetails").open = false;
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        setAiStatusBanner("已取消本次生图请求", "info");
+        showToast("已取消生图", "info");
+      } else {
+        const isCors = /Failed to fetch|NetworkError|Load failed/i.test(String(err?.message || ""));
+        const msg = isCors
+          ? `请求被浏览器拦截或网络不可达（常见原因：该 API 服务端未开启浏览器 CORS 跨域头，或地址填写有误）。建议改用支持前端直连的接口（如 Gemini、OpenRouter、硅基流动或支持 CORS 的中转站）。原始错误：${err.message}`
+          : `生图失败：${err.message}`;
+        setAiStatusBanner(msg, "error");
+        showToast("AI 生图调用失败，请查看下方提示", "error", 4200);
+      }
+      setStudioStageMode(state.studio.stageMode);
+    } finally {
+      state.studio.aiGenerating = false;
+      state.studio.aiAbortController = null;
+      $("aiGenerateBtn").disabled = false;
+      $("aiGenerateBtn").textContent = "✨ 调用生图模型生成歌词卡";
+      $("aiCancelGenBtn").style.display = "none";
+      if ($("studioAiLoadingOverlay")) $("studioAiLoadingOverlay").style.display = "none";
+    }
+  }
+
   function exportStudioPng(copyToClipboard = false) {
     const s = state.studio;
+
+    // Export / Copy active AI Poster when in AI stage mode
+    if (s.stageMode === "ai") {
+      const activeAi = getActiveAiItem();
+      if (!activeAi) {
+        showToast("当前尚未生成 AI 词笺作品", "info");
+        return;
+      }
+      const src = activeAi.dataUrl || activeAi.url;
+      const safeName = `${s.artist || "乐笺"}-${s.title || "AI词卡"}`.replace(/[\\/:*?"<>|]/g, "_");
+
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const off = document.createElement("canvas");
+        off.width = img.naturalWidth || img.width;
+        off.height = img.naturalHeight || img.height;
+        off.getContext("2d").drawImage(img, 0, 0);
+
+        if (copyToClipboard && navigator.clipboard && window.ClipboardItem) {
+          off.toBlob(async (blob) => {
+            if (!blob) return;
+            try {
+              await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+              showToast("AI 歌词卡已复制至剪贴板", "success");
+            } catch (e) {
+              showToast(`复制失败，请使用导出 PNG：${e.message}`, "error");
+            }
+          }, "image/png");
+          return;
+        }
+        try {
+          const link = document.createElement("a");
+          link.download = `${safeName}.png`;
+          link.href = off.toDataURL("image/png");
+          link.click();
+          showToast(`已导出 AI 歌词卡：${safeName}.png`, "success");
+        } catch (_) {
+          window.open(src, "_blank", "noopener");
+        }
+      };
+      img.onerror = () => {
+        if (copyToClipboard) {
+          showToast("无法直接复制跨域图片，请右键图片保存或导出", "error");
+        } else {
+          const link = document.createElement("a");
+          link.download = `${safeName}.png`;
+          link.href = src;
+          link.target = "_blank";
+          link.click();
+        }
+      };
+      img.src = src;
+      return;
+    }
+
     const offscreen = document.createElement("canvas");
     renderLyricCard(offscreen, s.exportScale);
 
@@ -2400,7 +3544,7 @@
       } catch (_) {}
     });
 
-    // Search & Download preferences
+    // Search
     $("searchForm").addEventListener("submit", (e) => {
       e.preventDefault();
       performSearch(1);
@@ -2408,28 +3552,54 @@
     $("prevPageBtn").addEventListener("click", () => performSearch(Math.max(1, state.searchPage - 1)));
     $("nextPageBtn").addEventListener("click", () => performSearch(state.searchPage + 1));
 
-    $("globalQualitySelect").addEventListener("change", (e) => {
-      state.prefs.quality = e.target.value;
-      savePrefs();
-    });
-    $("globalEmbedLyricsCheck").addEventListener("change", (e) => {
-      state.prefs.embed = e.target.checked;
-      savePrefs();
-    });
-    $("askBeforeDownloadCheck").addEventListener("change", (e) => {
-      state.prefs.askElrc = e.target.checked;
-      savePrefs();
-    });
-    document.querySelectorAll("[data-lyric-fmt]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.prefs.elrc = btn.dataset.lyricFmt === "elrc";
-        savePrefs();
+    // Clicking header default badges restores single-download parameter dialog if remembered
+    ["activeQualityBadge", "activeLyricFmtBadge"].forEach((id) => {
+      $(id)?.addEventListener("click", () => {
+        if (!state.prefs.askElrc) {
+          state.prefs.askElrc = true;
+          savePrefs();
+          showToast("已恢复点击「下载」时弹出下载参数设置", "success");
+        } else {
+          showToast("点击曲目「下载」或勾选后「下载已选」即可设置音质与歌词参数", "info");
+        }
       });
     });
 
-    // Delegated actions on Search & Playlist ledgers
+    // Select-All checkboxes on Search & Playlist ledgers
+    $("searchSelectAllCheck")?.addEventListener("change", (e) => {
+      toggleSelectAllInSource("search", e.target.checked);
+    });
+    $("playlistSelectAllCheck")?.addEventListener("change", (e) => {
+      toggleSelectAllInSource("playlist", e.target.checked);
+    });
+
+    // Floating Contextual Batch Bar actions (NO parameters shown until user clicks Download!)
+    $("batchSelectPageBtn")?.addEventListener("click", () => {
+      const src = state.activeTab === "playlist" ? "playlist" : "search";
+      toggleSelectAllInSource(src, true);
+    });
+    $("batchClearSelectionBtn")?.addEventListener("click", () => {
+      const src = state.activeTab === "playlist" ? "playlist" : "search";
+      getSelectionMap(src).clear();
+      const container = $(src === "playlist" ? "playlistTracksBody" : "searchResultsBody");
+      renderTrackLedger(container, getTracksForSource(src), src);
+    });
+    $("batchOpenDownloadModalBtn")?.addEventListener("click", () => {
+      const src = state.activeTab === "playlist" ? "playlist" : "search";
+      const tracks = Array.from(getSelectionMap(src).values());
+      if (!tracks.length) return;
+      openDownloadModal(tracks, src);
+    });
+
+    // Delegated actions & checkbox toggles on Search & Playlist ledgers
     ["searchResultsBody", "playlistTracksBody"].forEach((id) => {
-      $(id).addEventListener("click", (e) => {
+      const el = $(id);
+      el.addEventListener("change", (e) => {
+        const cb = e.target.closest("input.track-select-check");
+        if (!cb) return;
+        toggleTrackSelection(cb.dataset.source, Number(cb.dataset.index), cb.checked);
+      });
+      el.addEventListener("click", (e) => {
         const btn = e.target.closest("button[data-act]");
         if (!btn) return;
         const track = getTrackBySource(btn.dataset.source, Number(btn.dataset.index));
@@ -2459,12 +3629,12 @@
         songname: task.songname,
         singername: task.singername,
         cover: "",
-        playUrl: `/api/play_local?task_id=${encodeURIComponent(taskId)}`,
+        playUrl: resolveApiUrl(`/api/play_local?task_id=${encodeURIComponent(taskId)}`),
         isLocal: true,
       });
     });
 
-    // Download Modal (eLRC prompt)
+    // Download Parameters Modal (Single & Batch)
     $("dlChoiceElrc").addEventListener("click", () => {
       state.pendingModalElrc = true;
       updateModalElrcSelection();
@@ -2475,22 +3645,55 @@
     });
     $("closeDownloadModalBtn").addEventListener("click", closeDownloadModal);
     $("cancelDownloadModalBtn").addEventListener("click", closeDownloadModal);
-    $("confirmDownloadModalBtn").addEventListener("click", () => {
-      const track = state.pendingDownloadTrack;
-      if (!track) return;
+    $("confirmDownloadModalBtn").addEventListener("click", async () => {
+      const tracks = state.pendingDownloadTracks.slice();
+      const sourceTag = state.pendingDownloadSource;
+      if (!tracks.length) return;
+
       const quality = $("dlModalQualitySelect").value;
       const embed = $("dlModalEmbedCheck").checked;
       const useElrc = state.pendingModalElrc;
       const remember = $("dlModalRememberCheck").checked;
+      const isBatch = tracks.length > 1 || sourceTag !== null;
 
       state.prefs.quality = quality;
       state.prefs.elrc = useElrc;
       state.prefs.embed = embed;
-      if (remember) state.prefs.askElrc = false;
+      if (!isBatch && remember) state.prefs.askElrc = false;
       savePrefs();
 
       closeDownloadModal();
-      executeTrackDownload(track, quality, useElrc, embed);
+
+      if (!isBatch) {
+        executeTrackDownload(tracks[0], quality, useElrc, embed);
+        return;
+      }
+
+      showToast(
+        `正在提交 ${tracks.length} 首曲目至下载队列（${QUALITY_SHORT_TAGS[quality] || quality} / ${useElrc ? "eLRC" : "LRC"}）...`,
+        "info",
+        2400
+      );
+      let okCount = 0;
+      for (const t of tracks) {
+        const ok = await executeTrackDownload(t, quality, useElrc, embed, { silentToast: true });
+        if (ok) okCount++;
+      }
+
+      if (sourceTag) {
+        getSelectionMap(sourceTag).clear();
+        const container = $(sourceTag === "playlist" ? "playlistTracksBody" : "searchResultsBody");
+        renderTrackLedger(container, getTracksForSource(sourceTag), sourceTag);
+      }
+
+      showToast(
+        `批量下载已提交：成功加入队列 ${okCount}/${tracks.length} 首`,
+        okCount > 0 ? "success" : "error",
+        3800
+      );
+      if (okCount > 0) {
+        $("downloadQueueBox")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     });
 
     // Forge Modal
@@ -2510,23 +3713,6 @@
       const card = e.target.closest(".playlist-card");
       if (!card) return;
       loadPlaylistTracks(card.dataset.plId);
-    });
-    $("batchDownloadPlaylistBtn").addEventListener("click", async () => {
-      if (!state.playlistTracks.length) return;
-      const useElrc = state.prefs.elrc;
-      if (
-        !confirm(
-          `将按当前设置（${state.prefs.quality} / ${
-            useElrc ? "逐字逐句 eLRC" : "普通逐句 LRC"
-          }）批量下载本歌单共 ${state.playlistTracks.length} 首曲目，确认继续？`
-        )
-      ) {
-        return;
-      }
-      for (const track of state.playlistTracks) {
-        await executeTrackDownload(track, state.prefs.quality, useElrc, state.prefs.embed);
-      }
-      switchTab("search");
     });
 
     // Local Library
@@ -2727,6 +3913,14 @@
       }
     });
 
+    // Adjustable online audition quality (Player Dock & Karaoke Drawer synced)
+    $("dockPlayQualitySelect")?.addEventListener("change", (e) => {
+      switchPlaybackQuality(e.target.value);
+    });
+    $("karaokePlayQualitySelect")?.addEventListener("change", (e) => {
+      switchPlaybackQuality(e.target.value);
+    });
+
     // Clicking inside KARAOKE DRAWER seeks playback (intentional!)
     $("karaokeLyricsScroll").addEventListener("click", (e) => {
       const lineEl = e.target.closest(".k-line[data-li]");
@@ -2913,6 +4107,20 @@
       renderLyricCard();
     });
 
+    // AI Background veil slider & clear
+    $("studioAiBgDimRange")?.addEventListener("input", (e) => {
+      state.studio.aiBgDim = Number(e.target.value);
+      $("studioAiBgDimVal").textContent = `${state.studio.aiBgDim}%`;
+      renderLyricCard();
+    });
+    $("studioClearAiBgBtn")?.addEventListener("click", () => {
+      state.studio.aiBgImg = null;
+      state.studio.aiBgUrl = "";
+      syncAiConfigUI();
+      renderLyricCard();
+      showToast("已清除 AI 意境底图", "info");
+    });
+
     // Metadata & Toggles
     $("studioTitleInput").addEventListener("input", (e) => {
       state.studio.title = e.target.value;
@@ -2959,6 +4167,117 @@
       reader.readAsDataURL(file);
     });
 
+    // ---------------- AI Image Generation Studio Controls ----------------
+    const scrollToAiSheet = () => {
+      const sheet = $("studioAiControlSheet");
+      if (!sheet) return;
+      sheet.scrollIntoView({ behavior: "smooth", block: "start" });
+      const cfg = state.studio.aiConfig;
+      if (!cfg.baseUrl || !cfg.apiKey) {
+        if ($("aiApiConfigDetails")) $("aiApiConfigDetails").open = true;
+      }
+    };
+
+    $("studioJumpAiBtn")?.addEventListener("click", scrollToAiSheet);
+    $("studioAiEmptyCtaBtn")?.addEventListener("click", scrollToAiSheet);
+
+    $("studioStageModeGroup")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-stage-mode]");
+      if (!btn) return;
+      setStudioStageMode(btn.dataset.stageMode);
+    });
+
+    $("studioApplyAiBgBtn")?.addEventListener("click", () => {
+      const active = getActiveAiItem();
+      if (!active) return;
+      applyAiImageAsCanvasBg(active.dataUrl || active.url);
+    });
+
+    $("studioApplyAiCoverBtn")?.addEventListener("click", () => {
+      const active = getActiveAiItem();
+      if (!active) return;
+      applyAiImageAsCover(active.dataUrl || active.url);
+    });
+
+    $("studioAiHistoryStrip")?.addEventListener("click", (e) => {
+      const itemBtn = e.target.closest("button[data-ai-hist-id]");
+      if (!itemBtn) return;
+      state.studio.aiActiveId = itemBtn.dataset.aiHistId;
+      renderAiHistoryStrip();
+      setStudioStageMode("ai");
+    });
+
+    $("aiPresetRow")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-ai-preset]");
+      if (!btn) return;
+      const preset = AI_PRESETS[btn.dataset.aiPreset];
+      if (!preset) return;
+      state.studio.aiConfig.protocol = preset.protocol;
+      state.studio.aiConfig.baseUrl = preset.baseUrl;
+      state.studio.aiConfig.model = preset.model;
+      syncAiConfigUI();
+      showToast(`已填充 ${btn.textContent} 接口模板，填入 API Key 后即可生图`, "info");
+    });
+
+    $("aiToggleKeyVisBtn")?.addEventListener("click", () => {
+      const inp = $("aiApiKeyInput");
+      if (!inp) return;
+      const isPwd = inp.type === "password";
+      inp.type = isPwd ? "text" : "password";
+      $("aiToggleKeyVisBtn").textContent = isPwd ? "隐藏" : "显示";
+    });
+
+    $("aiSaveConfigBtn")?.addEventListener("click", () => {
+      readAiConfigFromInputs();
+      persistAiConfig();
+      if (state.studio.aiConfig.baseUrl && state.studio.aiConfig.apiKey && state.studio.aiConfig.model) {
+        if ($("aiApiConfigDetails")) $("aiApiConfigDetails").open = false;
+        showToast("生图 API 配置已保存在本机浏览器", "success");
+      } else {
+        showToast("配置已保存，请补全 API 地址、密钥与模型名称", "info");
+      }
+    });
+
+    $("aiClearConfigBtn")?.addEventListener("click", () => {
+      state.studio.aiConfig.apiKey = "";
+      persistAiConfig();
+      showToast("已清空本机保存的 API Key", "info");
+    });
+
+    $("aiGenModeGroup")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-ai-mode]");
+      if (!btn) return;
+      state.studio.aiConfig.genMode = btn.dataset.aiMode;
+      persistAiConfig();
+    });
+
+    $("aiStyleSelect")?.addEventListener("change", () => {
+      readAiConfigFromInputs();
+      persistAiConfig();
+    });
+
+    $("aiUseCoverRefCheck")?.addEventListener("change", () => {
+      readAiConfigFromInputs();
+      persistAiConfig();
+    });
+
+    $("aiBuildPromptBtn")?.addEventListener("click", () => {
+      readAiConfigFromInputs();
+      $("aiPromptTextarea").value = buildAiLyricPrompt();
+      showToast("已根据当前歌词与风格自动生成提示词，可继续自由微调", "success");
+    });
+
+    $("aiClearPromptBtn")?.addEventListener("click", () => {
+      $("aiPromptTextarea").value = "";
+    });
+
+    $("aiGenerateBtn")?.addEventListener("click", generateAiLyricCard);
+    $("aiCancelGenBtn")?.addEventListener("click", () => {
+      if (state.studio.aiAbortController) {
+        state.studio.aiAbortController.abort();
+      }
+    });
+
     // Randomize harmonious style pair
     $("studioRandomStyleBtn").addEventListener("click", () => {
       const templates = Object.keys(TEMPLATE_NAMES);
@@ -2974,7 +4293,8 @@
       $("studioPaletteRow").querySelectorAll(".swatch-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.palette === nextP);
       });
-      renderLyricCard();
+      if (state.studio.stageMode === "ai") setStudioStageMode("canvas");
+      else renderLyricCard();
     });
 
     $("studioExportPngBtn").addEventListener("click", () => exportStudioPng(false));
@@ -2991,7 +4311,7 @@
       }
     });
     $("studioPrintBtn")?.addEventListener("click", () => {
-      renderLyricCard();
+      if (state.studio.stageMode === "canvas") renderLyricCard();
       window.print();
     });
 
@@ -3016,6 +4336,16 @@
   // --------------------------------------------------------------------------
   function init() {
     syncPrefsUI();
+    syncAiConfigUI();
+    if (
+      state.studio.aiConfig.baseUrl &&
+      state.studio.aiConfig.apiKey &&
+      state.studio.aiConfig.model &&
+      $("aiApiConfigDetails")
+    ) {
+      $("aiApiConfigDetails").open = false;
+    }
+    syncSelectionUI();
     bindEvents();
     if ($("apiBaseInput") && window.KwVersionGuard) {
       $("apiBaseInput").value = window.KwVersionGuard.getApiBase();
