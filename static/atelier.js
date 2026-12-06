@@ -56,6 +56,7 @@
     pendingDownloadSource: null, // "search" | "playlist" | null
     pendingModalElrc: true,
     embedTargetAsset: null,
+    forgeTrack: null,
     qrPollTimer: null,
     qrKey: null,
 
@@ -300,13 +301,12 @@
   }
 
   function pickHashForQuality(track, quality) {
-    if (quality === "high") return track.hash_high || track.hash_flac || track.hash_320 || track.standard_hash || track.hash;
-    if (quality === "super" || String(quality).startsWith("magic_")) {
-      return track.hash_flac || track.hash_320 || track.standard_hash || track.hash;
+    const opt = QUALITY_BY_VALUE[quality];
+    const keys = opt ? opt.hashKeys : ["standard_hash", "hash"];
+    for (const key of keys) {
+      if (track[key]) return track[key];
     }
-    if (quality === "flac") return track.hash_flac || track.hash_320 || track.standard_hash || track.hash;
-    if (quality === "320") return track.hash_320 || track.standard_hash || track.hash;
-    return track.standard_hash || track.hash || track.hash_320 || track.hash_flac;
+    return "";
   }
 
   // --------------------------------------------------------------------------
@@ -329,6 +329,52 @@
     "128": "128K",
     magic_acappella: "伴奏分离",
   };
+
+  // Ordered download-quality options, shared by every quality dropdown in the UI.
+  // "hashKey" names the track field holding that tier's file hash (null = standard).
+  const QUALITY_OPTIONS = [
+    { value: "flac", label: "FLAC 无损音质", hint: "无损音质，文件较大，可能需要账号权限", hashKeys: ["hash_flac", "hash_320", "standard_hash", "hash"] },
+    { value: "high", label: "Hi-Res / 高品 HQ", hint: "增强音质，可能需要账号权限", hashKeys: ["hash_high", "hash_flac", "hash_320", "standard_hash", "hash"] },
+    { value: "super", label: "臻品 SUPER", hint: "臻品音质，可能需要账号权限", hashKeys: ["hash_flac", "hash_320", "standard_hash", "hash"] },
+    { value: "320", label: "320k HQ 高品质", hint: "高品音质，兼容性与体积平衡", hashKeys: ["hash_320", "standard_hash", "hash"] },
+    { value: "128", label: "128k 标准 MP3", hint: "标准音质，最稳定、体积最小", hashKeys: ["standard_hash", "hash", "hash_320", "hash_flac"] },
+    { value: "magic_acappella", label: "伴奏分离（纯人声 + 伴奏）", hint: "实验功能，下载为 MKV，含人声与伴奏两条音轨", hashKeys: ["hash_flac", "hash_320", "standard_hash", "hash"] },
+  ];
+
+  const QUALITY_BY_VALUE = Object.fromEntries(QUALITY_OPTIONS.map((q) => [q.value, q]));
+
+  function qualityLabel(value) {
+    return QUALITY_LABELS[value] || value;
+  }
+
+  function fillQualitySelect(selectEl, selected) {
+    if (!selectEl) return;
+    selectEl.innerHTML = QUALITY_OPTIONS.map(
+      (q) => `<option value="${q.value}">${escapeHtml(q.label)}</option>`
+    ).join("");
+    selectEl.value = QUALITY_BY_VALUE[selected] ? selected : "flac";
+  }
+
+  // Sync every download-quality dropdown (search header, playlist header, download modal).
+  function syncDownloadQualitySelects() {
+    ["searchDownloadQualitySelect", "playlistDownloadQualitySelect", "dlModalQualitySelect"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      if (!el.options.length) fillQualitySelect(el, state.prefs.quality);
+      el.value = QUALITY_BY_VALUE[state.prefs.quality] ? state.prefs.quality : "flac";
+    });
+  }
+
+  function applyDownloadQuality(value, { silent = false } = {}) {
+    if (!QUALITY_BY_VALUE[value]) return;
+    if (state.prefs.quality === value) {
+      syncDownloadQualitySelects();
+      return;
+    }
+    state.prefs.quality = value;
+    savePrefs();
+    if (!silent) showToast(`默认下载音质已设为：${qualityLabel(value)}`, "success");
+  }
 
   function switchTab(tabName) {
     state.activeTab = tabName;
@@ -354,11 +400,14 @@
   function syncPrefsUI() {
     const qLabel = QUALITY_LABELS[state.prefs.quality] || state.prefs.quality;
     if ($("activeQualityBadge")) {
-      $("activeQualityBadge").textContent = state.prefs.askElrc ? `默认 ${qLabel}` : `直下 ${qLabel}`;
+      $("activeQualityBadge").textContent = state.prefs.askElrc
+        ? `弹窗确认 · ${qLabel}`
+        : `直下 · ${qLabel}`;
     }
     if ($("activeLyricFmtBadge")) {
       $("activeLyricFmtBadge").textContent = state.prefs.elrc ? "eLRC 逐字" : "LRC 逐句";
     }
+    syncDownloadQualitySelects();
     syncPlayQualityUI();
   }
 
@@ -609,12 +658,20 @@
       $("confirmDownloadModalBtn").textContent = "确认开始下载";
     }
 
-    $("dlModalQualitySelect").value = state.prefs.quality;
+    fillQualitySelect($("dlModalQualitySelect"), state.prefs.quality);
+    updateModalQualityHint();
     $("dlModalEmbedCheck").checked = state.prefs.embed;
     $("dlModalRememberCheck").checked = false;
     updateModalElrcSelection();
 
     $("downloadModal").classList.add("open");
+  }
+
+  function updateModalQualityHint() {
+    const hintEl = $("dlModalQualityHint");
+    if (!hintEl) return;
+    const opt = QUALITY_BY_VALUE[$("dlModalQualitySelect").value];
+    hintEl.textContent = opt ? opt.hint : "";
   }
 
   function updateModalElrcSelection() {
@@ -742,7 +799,7 @@
             <div>
               <div class="queue-meta-title">${escapeHtml(t.singername)} — ${escapeHtml(t.songname)}</div>
               <div class="queue-meta-sub">
-                <span class="tag tag-brass">${escapeHtml(t.quality)}</span>
+                <span class="tag tag-brass">${escapeHtml(qualityLabel(t.quality))}</span>
                 ${fmtTag}
                 <span>${statusText}</span>
               </div>
@@ -767,10 +824,24 @@
   // --------------------------------------------------------------------------
   // Forge Direct Link Modal
   // --------------------------------------------------------------------------
-  async function openForgeModal(track) {
-    const quality = state.prefs.quality;
+  function openForgeModal(track) {
+    state.forgeTrack = track;
+    fillQualitySelect($("forgeQualitySelect"), state.prefs.quality);
+    $("forgeDirectUrl").value = "";
+    $("forgeGatewayUrl").value = "";
+    $("openForgeDirectLink").href = "#";
+    $("forgeSongLabel").textContent = `${track.singername} — ${track.songname}`;
+    $("forgeModal").classList.add("open");
+    forgeAndShow(track, state.prefs.quality);
+  }
+
+  async function forgeAndShow(track, quality) {
     const hash = pickHashForQuality(track, quality);
-    showToast("正在解析网关直链...", "info", 1500);
+    if (!hash) {
+      showToast("该曲目缺少有效 Hash，无法解析直链", "error");
+      return;
+    }
+    showToast(`正在解析 ${qualityLabel(quality)} 直链...`, "info", 1500);
 
     try {
       const res = await apiPost("/api/forge_link", {
@@ -784,11 +855,13 @@
       });
 
       if (res.status === "success") {
-        $("forgeSongLabel").textContent = `${track.singername} — ${track.songname} [${quality}]`;
+        $("forgeSongLabel").textContent = `${track.singername} — ${track.songname}［${qualityLabel(quality)}］`;
         $("forgeDirectUrl").value = res.download_url || "未返回直链（可能需要登录或切换音质）";
         $("forgeGatewayUrl").value = res.gateway_url || "";
         $("openForgeDirectLink").href = res.download_url || "#";
-        $("forgeModal").classList.add("open");
+        $("forgeQualityHint").textContent = res.download_url
+          ? `已按 ${qualityLabel(quality)} 解析，切换音质会重新请求签名直链`
+          : `${qualityLabel(quality)} 未返回直链，可尝试切换其他音质`;
       } else {
         showToast(res.message || "直链解析失败", "error");
       }
@@ -3552,17 +3625,35 @@
     $("prevPageBtn").addEventListener("click", () => performSearch(Math.max(1, state.searchPage - 1)));
     $("nextPageBtn").addEventListener("click", () => performSearch(state.searchPage + 1));
 
-    // Clicking header default badges restores single-download parameter dialog if remembered
-    ["activeQualityBadge", "activeLyricFmtBadge"].forEach((id) => {
-      $(id)?.addEventListener("click", () => {
-        if (!state.prefs.askElrc) {
-          state.prefs.askElrc = true;
-          savePrefs();
-          showToast("已恢复点击「下载」时弹出下载参数设置", "success");
-        } else {
-          showToast("点击曲目「下载」或勾选后「下载已选」即可设置音质与歌词参数", "info");
+    // Download quality dropdowns (search header, playlist header, download modal)
+    ["searchDownloadQualitySelect", "playlistDownloadQualitySelect", "dlModalQualitySelect"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      fillQualitySelect(el, state.prefs.quality);
+      el.addEventListener("change", () => {
+        if (id === "dlModalQualitySelect") {
+          updateModalQualityHint();
+          return;
         }
+        applyDownloadQuality(el.value);
       });
+    });
+
+    // Clicking the quality badge toggles whether single downloads ask for parameters first
+    $("activeQualityBadge")?.addEventListener("click", () => {
+      state.prefs.askElrc = !state.prefs.askElrc;
+      savePrefs();
+      showToast(
+        state.prefs.askElrc
+          ? "已设为每次下载前弹出参数设置（可按当前音质微调）"
+          : `已设为直接下载 · 当前音质 ${QUALITY_LABELS[state.prefs.quality] || state.prefs.quality}`,
+        "success"
+      );
+    });
+
+    // Lyric-format badge is display-only; explain how to change it
+    $("activeLyricFmtBadge")?.addEventListener("click", () => {
+      showToast("歌词格式可在「下载参数设置」弹窗中切换（eLRC 逐字 / LRC 逐句）", "info");
     });
 
     // Select-All checkboxes on Search & Playlist ledgers
@@ -3656,7 +3747,8 @@
       const remember = $("dlModalRememberCheck").checked;
       const isBatch = tracks.length > 1 || sourceTag !== null;
 
-      state.prefs.quality = quality;
+      state.prefs.quality = QUALITY_BY_VALUE[quality] ? quality : "flac";
+      const appliedQuality = state.prefs.quality;
       state.prefs.elrc = useElrc;
       state.prefs.embed = embed;
       if (!isBatch && remember) state.prefs.askElrc = false;
@@ -3665,18 +3757,18 @@
       closeDownloadModal();
 
       if (!isBatch) {
-        executeTrackDownload(tracks[0], quality, useElrc, embed);
+        executeTrackDownload(tracks[0], appliedQuality, useElrc, embed);
         return;
       }
 
       showToast(
-        `正在提交 ${tracks.length} 首曲目至下载队列（${QUALITY_SHORT_TAGS[quality] || quality} / ${useElrc ? "eLRC" : "LRC"}）...`,
+        `正在提交 ${tracks.length} 首曲目至下载队列（${QUALITY_SHORT_TAGS[appliedQuality] || appliedQuality} / ${useElrc ? "eLRC" : "LRC"}）...`,
         "info",
         2400
       );
       let okCount = 0;
       for (const t of tracks) {
-        const ok = await executeTrackDownload(t, quality, useElrc, embed, { silentToast: true });
+        const ok = await executeTrackDownload(t, appliedQuality, useElrc, embed, { silentToast: true });
         if (ok) okCount++;
       }
 
@@ -3698,6 +3790,10 @@
 
     // Forge Modal
     $("closeForgeModalBtn").addEventListener("click", () => $("forgeModal").classList.remove("open"));
+    $("forgeQualitySelect").addEventListener("change", (e) => {
+      applyDownloadQuality(e.target.value, { silent: true });
+      if (state.forgeTrack) forgeAndShow(state.forgeTrack, e.target.value);
+    });
     $("copyForgeDirectBtn").addEventListener("click", () => {
       navigator.clipboard?.writeText($("forgeDirectUrl").value);
       showToast("音频直链已复制", "success");

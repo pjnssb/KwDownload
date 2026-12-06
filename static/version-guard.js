@@ -5,7 +5,7 @@
 (function () {
   "use strict";
 
-  const DEFAULT_FRONTEND_VERSION = "v1.1.0";
+  const DEFAULT_FRONTEND_VERSION = "v1.2.0";
   const DEFAULT_MIN_BACKEND_VERSION = "v1.0.0";
 
   const state = {

@@ -637,6 +637,33 @@ button {
   flex-wrap: wrap;
 }
 
+.pref-quality-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.pref-quality-select {
+  width: auto;
+  min-width: 168px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  border-color: rgba(140, 104, 48, 0.35);
+  background: var(--brass-soft);
+  color: var(--brass);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pref-quality-select:hover,
+.pref-quality-select:focus {
+  border-color: var(--brass);
+  background: rgba(140, 104, 48, 0.17);
+}
+
 .toggle-check {
   display: inline-flex;
   align-items: center;

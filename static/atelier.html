@@ -86,7 +86,9 @@
           <p class="section-desc">检索曲目、在线自由切换试听音质与逐字词幕；勾选曲目后点击下载即可配置批量下载参数。</p>
         </div>
         <div class="pref-group">
-          <button type="button" class="tag tag-brass tag-clickable" id="activeQualityBadge" title="当前默认下载音质（点击可重置单曲直下提醒）">默认 FLAC</button>
+          <label class="pref-quality-label" for="searchDownloadQualitySelect">下载音质</label>
+          <select class="field-select pref-quality-select" id="searchDownloadQualitySelect" aria-label="默认下载音质" title="选择单曲下载、批量下载与直链解析使用的音质"></select>
+          <button type="button" class="tag tag-brass tag-clickable" id="activeQualityBadge" title="点击切换：下载前是否弹出参数确认">默认 FLAC</button>
           <button type="button" class="tag tag-vermilion tag-clickable" id="activeLyricFmtBadge" title="当前默认下载歌词格式">eLRC 逐字</button>
         </div>
       </div>
@@ -145,7 +147,9 @@
           <h2 class="section-title" id="playlistHeading">云端歌单与个人收藏</h2>
           <p class="section-desc">同步已登录酷狗账号的个人歌单，支持单曲试听、艺术词卡制作，勾选曲目后点击底部「下载已选」配置批量参数。</p>
         </div>
-        <div style="display:flex; gap:10px;">
+        <div class="pref-group">
+          <label class="pref-quality-label" for="playlistDownloadQualitySelect">下载音质</label>
+          <select class="field-select pref-quality-select" id="playlistDownloadQualitySelect" aria-label="默认下载音质" title="选择歌单曲目批量下载与直链解析使用的音质"></select>
           <button class="btn" id="refreshPlaylistsBtn">刷新歌单</button>
         </div>
       </div>
@@ -757,7 +761,7 @@
 
         <div class="info-kv" style="grid-template-columns: 140px 1fr 140px 1fr;">
           <span class="info-k">后端当前版本</span><span class="info-v" id="verBackendVal">读取中...</span>
-          <span class="info-k">前端当前版本</span><span class="info-v" id="verFrontendVal">v1.1.0</span>
+          <span class="info-k">前端当前版本</span><span class="info-v" id="verFrontendVal">v1.2.0</span>
           <span class="info-k">后端最低兼容前端</span><span class="info-v" id="verMinFrontendVal">-</span>
           <span class="info-k">前端最低兼容后端</span><span class="info-v" id="verMinBackendVal">v1.0.0</span>
           <span class="info-k">运行平台架构</span><span class="info-v" id="verPlatformVal">-</span>
@@ -921,14 +925,8 @@
 
         <div class="form-field">
           <label for="dlModalQualitySelect">下载音质</label>
-          <select class="field-select" id="dlModalQualitySelect">
-            <option value="flac">FLAC 无损音质</option>
-            <option value="high">Hi-Res / 高品 HQ</option>
-            <option value="super">臻品 SUPER</option>
-            <option value="320">320k HQ 高品质</option>
-            <option value="128">128k 标准 MP3</option>
-            <option value="magic_acappella">伴奏分离（纯人声 + 伴奏）</option>
-          </select>
+          <select class="field-select" id="dlModalQualitySelect"></select>
+          <span class="control-sheet-sub" id="dlModalQualityHint"></span>
         </div>
 
         <div>
@@ -984,6 +982,11 @@
       </div>
       <div class="modal-body">
         <div style="font-family:var(--font-serif); font-size:15.5px; font-weight:700;" id="forgeSongLabel">-</div>
+        <div class="form-field">
+          <label for="forgeQualitySelect">解析音质</label>
+          <select class="field-select" id="forgeQualitySelect" aria-label="直链解析音质"></select>
+          <span class="control-sheet-sub" id="forgeQualityHint">切换音质后会重新向网关请求签名直链</span>
+        </div>
         <div class="form-field">
           <label>音频直链 (Download URL)</label>
           <textarea class="field-textarea" id="forgeDirectUrl" rows="3" readonly></textarea>
