@@ -1,12 +1,12 @@
-//! KwDownload Rust - 酷狗音乐下载器、网关伪造、歌词内嵌与服务一体化单文件实现
-//! 支持 Web 服务端 (Axum) 与 CLI 命令行工具，全量实现所有前端接口。
+//! KwDownload Rust - 酷狗音乐下载器、网关伪造、歌词内嵌与前后端分离纯 API 服务
+//! 支持 Web 服务端 (Axum)、CLI 命令行工具、前端缺失自动补全与双向 SemVer 独立热更新。
 
 #![forbid(unsafe_code)]
 
 use axum::{
     body::Body,
-    extract::{Path as AxumPath, Query, State},
-    http::{header, Method, StatusCode},
+    extract::{Query, State},
+    http::{header, HeaderName, Method, StatusCode},
     response::{Html, IntoResponse, Json, Response},
     routing::{get, post},
     Router,
@@ -15,7 +15,7 @@ use base64::Engine as _;
 use cipher::block_padding::Pkcs7;
 use cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use clap::{Parser, Subcommand};
-use flate2::read::ZlibDecoder;
+use flate2::read::{GzDecoder, ZlibDecoder};
 use futures_util::StreamExt;
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
@@ -32,19 +32,33 @@ use rsa::traits::PublicKeyParts;
 use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::Sha256;
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, HashMap},
     fs::{self, File},
-    io::{Read, Write},
-    path::{Path, PathBuf},
+    io::{Cursor, Read, Write},
+    path::{Component, Path, PathBuf},
     sync::{Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::{
+    cors::{Any, CorsLayer},
+    services::ServeDir,
+};
 
 // ============================================================================
-// 常量定义
+// 常量定义与语义化版本声明（前后端彻底解耦）
 // ============================================================================
+
+/// 当前后端语义化版本（来源于 Cargo.toml，形如 v1.0.0）
+pub const BACKEND_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+/// 当前后端支持的最低前端版本（仅当后端引入破坏性接口变更或强依赖新前端功能时才调高）
+pub const MIN_FRONTEND_VERSION: &str = "v1.0.0";
+/// 默认 GitHub 仓库（支持环境变量 KW_GITHUB_REPO 覆盖）
+pub const DEFAULT_GITHUB_REPO: &str = "pjnssb/KwDownload";
+/// 默认 GitHub API 基地址（支持环境变量 KW_GITHUB_API_BASE 覆盖以便本地测试）
+pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
 
 pub const APPID: u32 = 3116;
 pub const CLIENTVER: u32 = 11440;
@@ -78,9 +92,6 @@ pub const KRC_ENCRYPT_KEY: [u8; 16] = [
     64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105,
 ];
 
-pub const EMBEDDED_INDEX_HTML: &str = include_str!("../static/index.html");
-pub const EMBEDDED_APP_CSS: &str = include_str!("../static/app.css");
-
 // ============================================================================
 // 路径与运行时配置
 // ============================================================================
@@ -99,14 +110,17 @@ pub struct AppPaths {
 impl AppPaths {
     pub fn init() -> Self {
         let mut candidates = Vec::new();
-        if let Ok(p) = std::env::current_exe() {
-            if let Some(mut dir) = p.parent() {
-                candidates.push(dir.to_path_buf());
-                for _ in 0..5 {
-                    if let Some(parent) = dir.parent() {
-                        candidates.push(parent.to_path_buf());
-                        dir = parent;
-                    }
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+
+        if let Some(ref start_dir) = exe_dir {
+            let mut dir = start_dir.as_path();
+            candidates.push(dir.to_path_buf());
+            for _ in 0..5 {
+                if let Some(parent) = dir.parent() {
+                    candidates.push(parent.to_path_buf());
+                    dir = parent;
                 }
             }
         }
@@ -120,7 +134,18 @@ impl AppPaths {
             }
         }
 
-        let mut root_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let default_root = exe_dir
+            .filter(|d| {
+                let s = d.to_string_lossy();
+                !s.contains("target/debug")
+                    && !s.contains("target\\debug")
+                    && !s.contains("target/release")
+                    && !s.contains("target\\release")
+                    && !s.contains("deps")
+            })
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+        let mut root_dir = default_root;
         for cand in candidates {
             if cand.join("static").exists() || cand.join("config").exists() {
                 root_dir = cand;
@@ -130,7 +155,12 @@ impl AppPaths {
 
         let config_dir = root_dir.join("config");
         let data_dir = root_dir.join("data");
-        let static_dir = root_dir.join("static");
+        let static_dir = std::env::var("KW_STATIC_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root_dir.join("static"));
         let downloads_dir = root_dir.join("downloads");
 
         let _ = fs::create_dir_all(&config_dir);
@@ -214,6 +244,8 @@ pub struct DownloadTask {
     pub songname: String,
     pub quality: String,
     pub embed_lyrics: bool,
+    #[serde(default)]
+    pub elrc_lyrics: bool,
     pub source: String,
     #[serde(default)]
     pub embed_split_lyrics: bool,
@@ -708,6 +740,208 @@ pub fn parse_krc_lines(krc_text: &str) -> Vec<Value> {
             "words": words,
         }));
     }
+    lines
+}
+
+/// 将毫秒格式化为标准 LRC / eLRC 时间戳 `mm:ss.xx`（两位百分秒）。
+pub fn format_lrc_timestamp(ms: u64) -> String {
+    let minutes = ms / 60000;
+    let seconds = (ms % 60000) / 1000;
+    let hundredths = (ms % 1000) / 10;
+    format!("{:02}:{:02}.{:02}", minutes, seconds, hundredths)
+}
+
+/// 将解码后的 KRC 转换为逐字逐句增强歌词（Enhanced LRC / eLRC，A2 扩展格式）。
+///
+/// 示例输出：`[00:01.00]<00:01.00>Hello <00:01.50>World<00:02.00>`
+/// 保留 `[ti:]`/`[ar:]`/`[al:]`/`[by:]`/`[offset:]` 元数据标签，兼容主流支持逐字高亮的播放器。
+pub fn convert_krc_to_elrc(krc_text: &str) -> String {
+    let line_pattern = Regex::new(r"^\[(\d+),(\d+)\](.*)$").unwrap();
+    let word_pattern = Regex::new(r"<(\d+),(\d+),\d+>").unwrap();
+    let strip_tags = Regex::new(r"<[^>]+>").unwrap();
+
+    let mut elrc_lines = Vec::new();
+    for raw_line in krc_text.lines() {
+        let line = raw_line.trim_end_matches('\r').trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(caps) = line_pattern.captures(line) {
+            let line_start: u64 = caps
+                .get(1)
+                .and_then(|m| m.as_str().parse().ok())
+                .unwrap_or(0);
+            let content = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+            let line_tag = format!("[{}]", format_lrc_timestamp(line_start));
+
+            let tags: Vec<(usize, usize, u64, u64)> = word_pattern
+                .captures_iter(content)
+                .filter_map(|c| {
+                    let whole = c.get(0)?;
+                    Some((
+                        whole.start(),
+                        whole.end(),
+                        c.get(1)?.as_str().parse().ok()?,
+                        c.get(2)?.as_str().parse().ok()?,
+                    ))
+                })
+                .collect();
+
+            if tags.is_empty() {
+                let clean = strip_tags.replace_all(content, "");
+                elrc_lines.push(format!("{}{}", line_tag, clean));
+                continue;
+            }
+
+            // 合并纯空格分词至前一个词，避免英文歌词出现冗余空格时间标签
+            let mut merged: Vec<(String, u64, u64)> = Vec::new();
+            for (idx, (_, end, offset, dur)) in tags.iter().enumerate() {
+                let seg_end = tags.get(idx + 1).map(|n| n.0).unwrap_or(content.len());
+                let segment = content.get(*end..seg_end).unwrap_or("");
+                if segment.is_empty() {
+                    continue;
+                }
+                if segment.trim().is_empty() {
+                    if let Some(last) = merged.last_mut() {
+                        last.0.push_str(segment);
+                    }
+                    continue;
+                }
+                let word_start = line_start.saturating_add(*offset);
+                let word_end = word_start.saturating_add(*dur);
+                merged.push((segment.to_string(), word_start, word_end));
+            }
+
+            if let Some(first) = tags.first() {
+                let lead = content.get(..first.0).unwrap_or("");
+                if !lead.trim().is_empty() {
+                    merged.insert(0, (lead.to_string(), line_start, line_start));
+                }
+            }
+
+            if let Some(last) = merged.last_mut() {
+                let trimmed = last.0.trim_end().to_string();
+                if !trimmed.is_empty() {
+                    last.0 = trimmed;
+                }
+            }
+
+            if merged.is_empty() {
+                continue;
+            }
+
+            let mut rendered = String::from(&line_tag);
+            let mut last_end = line_start;
+            for (word, w_start, w_end) in &merged {
+                rendered.push_str(&format!("<{}>{}", format_lrc_timestamp(*w_start), word));
+                if *w_end > last_end {
+                    last_end = *w_end;
+                }
+            }
+            if let Some((_, last_start, _)) = merged.last() {
+                if last_end > *last_start {
+                    rendered.push_str(&format!("<{}>", format_lrc_timestamp(last_end)));
+                }
+            }
+            elrc_lines.push(rendered);
+        } else if line.starts_with('[') && line.ends_with(']') {
+            if ["ti:", "ar:", "al:", "by:", "offset:"]
+                .iter()
+                .any(|tag| line.starts_with(&format!("[{}", tag)))
+            {
+                elrc_lines.push(line.to_string());
+            }
+        }
+    }
+
+    elrc_lines.join("\n")
+}
+
+/// 将增强型 eLRC 文本解析为与 `parse_krc_lines` 一致的逐字结构，方便本地试听时逐字点亮。
+pub fn parse_elrc_lines(elrc_text: &str) -> Vec<Value> {
+    let line_pattern = Regex::new(r"^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)$").unwrap();
+    let word_pattern = Regex::new(r"<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>").unwrap();
+
+    let parse_ts_ms = |m: &str, s: &str, frac: Option<&str>| -> u64 {
+        let min: u64 = m.parse().unwrap_or(0);
+        let sec: u64 = s.parse().unwrap_or(0);
+        let ms: u64 = match frac {
+            Some(f) if f.len() == 1 => f.parse::<u64>().unwrap_or(0) * 100,
+            Some(f) if f.len() == 2 => f.parse::<u64>().unwrap_or(0) * 10,
+            Some(f) => f.parse::<u64>().unwrap_or(0),
+            None => 0,
+        };
+        min * 60_000 + sec * 1_000 + ms
+    };
+
+    let mut lines = Vec::new();
+    for raw_line in elrc_text.lines() {
+        let line = raw_line.trim_end_matches('\r').trim();
+        let Some(caps) = line_pattern.captures(line) else {
+            continue;
+        };
+        let line_start_ms = parse_ts_ms(
+            caps.get(1).unwrap().as_str(),
+            caps.get(2).unwrap().as_str(),
+            caps.get(3).map(|x| x.as_str()),
+        );
+        let rest = caps.get(4).map(|x| x.as_str()).unwrap_or("");
+        let tags: Vec<(usize, usize, u64)> = word_pattern
+            .captures_iter(rest)
+            .filter_map(|c| {
+                let whole = c.get(0)?;
+                let ms = parse_ts_ms(
+                    c.get(1)?.as_str(),
+                    c.get(2)?.as_str(),
+                    c.get(3).map(|x| x.as_str()),
+                );
+                Some((whole.start(), whole.end(), ms))
+            })
+            .collect();
+
+        if tags.is_empty() {
+            continue;
+        }
+
+        let mut words = Vec::new();
+        let mut full_text = String::new();
+        let mut max_end_ms = line_start_ms;
+
+        for (i, (_, end_pos, start_ms)) in tags.iter().enumerate() {
+            let next_start_pos = tags.get(i + 1).map(|t| t.0).unwrap_or(rest.len());
+            let seg = rest.get(*end_pos..next_start_pos).unwrap_or("");
+            if seg.is_empty() {
+                continue;
+            }
+            let end_ms = tags
+                .get(i + 1)
+                .map(|t| t.2)
+                .unwrap_or(start_ms.saturating_add(450));
+            let safe_end = end_ms.max(start_ms.saturating_add(40));
+            if safe_end > max_end_ms {
+                max_end_ms = safe_end;
+            }
+            full_text.push_str(seg);
+            words.push(json!({
+                "start": *start_ms as f64 / 1000.0,
+                "end": safe_end as f64 / 1000.0,
+                "text": seg,
+            }));
+        }
+
+        let trimmed = full_text.trim().to_string();
+        if trimmed.is_empty() || words.is_empty() {
+            continue;
+        }
+
+        lines.push(json!({
+            "time": line_start_ms as f64 / 1000.0,
+            "duration": max_end_ms.saturating_sub(line_start_ms) as f64 / 1000.0,
+            "text": trimmed,
+            "words": words,
+        }));
+    }
+
     lines
 }
 
@@ -1563,53 +1797,1095 @@ pub async fn execute_download(
 // Web API 路由处理器
 // ============================================================================
 
-async fn handle_index(State(state): State<AppState>) -> impl IntoResponse {
-    let index_file = state.paths.static_dir.join("index.html");
-    if let Ok(content) = fs::read_to_string(index_file) {
-        Html(content)
+// ============================================================================
+// 版本管理、SemVer 双向兼容校验与前后端独立热更新引擎
+// ============================================================================
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct SemVer {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub pre: Option<String>,
+}
+
+impl SemVer {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+        if trimmed.is_empty() {
+            return None;
+        }
+        let (core, pre) = match trimmed.split_once('-') {
+            Some((c, p)) => (c, Some(p.to_string())),
+            None => (trimmed, None),
+        };
+        let mut parts = core.split('.');
+        let major = parts.next()?.parse::<u64>().ok()?;
+        let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        Some(Self {
+            major,
+            minor,
+            patch,
+            pre,
+        })
+    }
+
+    pub fn is_prerelease(&self) -> bool {
+        self.pre.is_some()
+    }
+}
+
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(|| match (&self.pre, &other.pre) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater, // 正式版 > 预发布版
+                (Some(_), None) => Ordering::Less,
+                (Some(a), Some(b)) => a.cmp(b),
+            })
+    }
+}
+
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+pub fn compare_semver_str(a: &str, b: &str) -> Option<Ordering> {
+    Some(SemVer::parse(a)?.cmp(&SemVer::parse(b)?))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrontendManifest {
+    pub frontend_version: String,
+    pub min_backend_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReleaseVersionMeta {
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub backend_version: String,
+    #[serde(default)]
+    pub min_frontend_version: String,
+    #[serde(default)]
+    pub frontend_version: String,
+    #[serde(default)]
+    pub min_backend_version: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GithubReleaseAsset {
+    pub name: String,
+    pub browser_download_url: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GithubRelease {
+    pub tag_name: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub prerelease: bool,
+    #[serde(default)]
+    pub html_url: String,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub assets: Vec<GithubReleaseAsset>,
+}
+
+pub fn github_repo() -> String {
+    std::env::var("KW_GITHUB_REPO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_GITHUB_REPO.to_string())
+}
+
+pub fn github_api_base() -> String {
+    std::env::var("KW_GITHUB_API_BASE")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_GITHUB_API_BASE.to_string())
+}
+
+pub fn current_platform_arch() -> (&'static str, &'static str) {
+    let os = match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        _ => "linux",
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        _ => "amd64",
+    };
+    (os, arch)
+}
+
+pub fn expected_backend_asset_name(version: &str) -> String {
+    let (os, arch) = current_platform_arch();
+    let ext = if os == "windows" { "zip" } else { "tar.gz" };
+    format!("backend-{}-{}-{}.{}", version, os, arch, ext)
+}
+
+pub fn expected_frontend_asset_name(version: &str) -> String {
+    format!("frontend-{}.zip", version)
+}
+
+pub fn read_local_frontend_manifest(static_dir: &Path) -> Option<FrontendManifest> {
+    let content = fs::read_to_string(static_dir.join("version.json")).ok()?;
+    serde_json::from_str::<FrontendManifest>(&content).ok()
+}
+
+pub fn is_frontend_present(static_dir: &Path) -> bool {
+    static_dir.join("index.html").is_file() && static_dir.join("version.json").is_file()
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hex::encode(hasher.finalize())
+}
+
+pub fn parse_sha256sums(text: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(hash), Some(name)) = (parts.next(), parts.next()) {
+            let clean_name = name.trim_start_matches('*');
+            map.insert(clean_name.to_string(), hash.to_lowercase());
+        }
+    }
+    map
+}
+
+fn sanitize_archive_rel_path(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(p) => out.push(p),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
     } else {
-        Html(EMBEDDED_INDEX_HTML.to_string())
+        Some(out)
     }
 }
 
-/// 仅提供 `/app.css`，开发时读取当前样式，单独运行 exe 时回退到编译内置样式。
-async fn handle_app_css(State(state): State<AppState>) -> Response {
-    let css_file = state.paths.static_dir.join("app.css");
-    let css = fs::read_to_string(css_file).unwrap_or_else(|_| EMBEDDED_APP_CSS.to_string());
-    Response::builder()
-        .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
-        .header(header::CACHE_CONTROL, "no-cache")
-        .body(Body::from(css))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+/// 安全解压 ZIP 归档（防止 Zip-Slip 路径穿越）
+pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest_dir).map_err(|e| format!("创建解压目录失败: {}", e))?;
+    let reader = Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP 归档格式无效: {}", e))?;
+
+    for i in 0..archive.len() {
+        let mut file = archive
+            .by_index(i)
+            .map_err(|e| format!("读取 ZIP 条目失败: {}", e))?;
+        let Some(rel) = file
+            .enclosed_name()
+            .as_deref()
+            .and_then(sanitize_archive_rel_path)
+        else {
+            continue;
+        };
+        let out_path = dest_dir.join(rel);
+        if file.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| format!("创建子目录失败: {}", e))?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {}", e))?;
+            }
+            let mut out_file = File::create(&out_path)
+                .map_err(|e| format!("写入文件 {} 失败: {}", out_path.display(), e))?;
+            std::io::copy(&mut file, &mut out_file)
+                .map_err(|e| format!("解压文件 {} 失败: {}", out_path.display(), e))?;
+        }
+    }
+    Ok(())
 }
 
-/// 提供 `static/fonts/` 下的字体文件（HarmonyOS Sans SC，WOFF2 子集）。
-///
-/// 只允许访问白名单内的文件名，防止 `..` 路径穿越。
-async fn handle_font(
-    State(state): State<AppState>,
-    AxumPath(name): AxumPath<String>,
-) -> Response {
-    // 白名单：仅这三个子集字体
-    const ALLOWED: [&str; 3] = [
-        "HarmonyOS_Sans_SC_Regular.woff2",
-        "HarmonyOS_Sans_SC_Medium.woff2",
-        "HarmonyOS_Sans_SC_Bold.woff2",
-    ];
-    if !ALLOWED.contains(&name.as_str()) {
-        return StatusCode::NOT_FOUND.into_response();
+/// 安全解压 .tar.gz 归档（防止路径穿越）
+pub fn extract_tar_gz_safely(tgz_bytes: &[u8], dest_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest_dir).map_err(|e| format!("创建解压目录失败: {}", e))?;
+    let gz = GzDecoder::new(Cursor::new(tgz_bytes));
+    let mut archive = tar::Archive::new(gz);
+
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("读取 tar.gz 条目失败: {}", e))?;
+    for entry_res in entries {
+        let mut entry = entry_res.map_err(|e| format!("解析 tar 条目失败: {}", e))?;
+        let raw_path = entry
+            .path()
+            .map_err(|e| format!("读取 tar 路径失败: {}", e))?
+            .into_owned();
+        let Some(rel) = sanitize_archive_rel_path(&raw_path) else {
+            continue;
+        };
+        let out_path = dest_dir.join(rel);
+        if entry.header().entry_type().is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| format!("创建目录失败: {}", e))?;
+        } else if entry.header().entry_type().is_file() {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {}", e))?;
+            }
+            let mut out_file = File::create(&out_path)
+                .map_err(|e| format!("创建文件 {} 失败: {}", out_path.display(), e))?;
+            std::io::copy(&mut entry, &mut out_file)
+                .map_err(|e| format!("解压文件 {} 失败: {}", out_path.display(), e))?;
+        }
+    }
+    Ok(())
+}
+
+/// 原子替换本地前端静态资源目录（先解压到临时目录并校验完整性，再切换并清理旧备份）
+pub fn atomic_replace_frontend_dir(
+    static_dir: &Path,
+    zip_bytes: &[u8],
+) -> Result<Option<FrontendManifest>, String> {
+    let parent = static_dir
+        .parent()
+        .ok_or_else(|| "无效的前端静态目录路径".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| format!("创建根目录失败: {}", e))?;
+
+    let staging_dir = parent.join(format!(".static_staging_{}", uuid::Uuid::new_v4().simple()));
+    if let Err(e) = extract_zip_safely(zip_bytes, &staging_dir) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(e);
     }
 
-    let path = state.paths.static_dir.join("fonts").join(&name);
-    match fs::read(&path) {
-        Ok(bytes) => Response::builder()
-            .header(header::CONTENT_TYPE, "font/woff2")
-            // 字体文件名带哈希式版本号变更语义，这里用 max-age 长缓存
-            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-            .body(Body::from(bytes))
+    // 兼容两种打包结构：根即 index.html，或根目录下包含 static/index.html
+    let source_dir = if staging_dir.join("index.html").is_file() {
+        staging_dir.clone()
+    } else if staging_dir.join("static").join("index.html").is_file() {
+        staging_dir.join("static")
+    } else {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err("前端资源包缺少 index.html，已中止替换".to_string());
+    };
+
+    let backup_dir = parent.join(format!(".static_backup_{}", uuid::Uuid::new_v4().simple()));
+    let had_existing = static_dir.exists();
+    if had_existing {
+        fs::rename(static_dir, &backup_dir)
+            .map_err(|e| format!("备份现有前端目录失败: {}", e))?;
+    }
+
+    if let Err(e) = fs::rename(&source_dir, static_dir) {
+        if had_existing {
+            let _ = fs::rename(&backup_dir, static_dir);
+        }
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(format!("替换前端静态目录失败: {}", e));
+    }
+
+    let _ = fs::remove_dir_all(&backup_dir);
+    let _ = fs::remove_dir_all(&staging_dir);
+    Ok(read_local_frontend_manifest(static_dir))
+}
+
+async fn github_get_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let mut req = client
+        .get(url)
+        .header("User-Agent", format!("KwDownload/{}", BACKEND_VERSION))
+        .header("Accept", "application/vnd.github+json");
+    if let Ok(token) = std::env::var("GITHUB_TOKEN") {
+        let t = token.trim();
+        if !t.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", t));
+        }
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("请求 GitHub API 失败: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API 返回 HTTP {}", resp.status()));
+    }
+    resp.json::<Value>()
+        .await
+        .map_err(|e| format!("解析 GitHub API JSON 失败: {}", e))
+}
+
+async fn github_download_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let mut req = client
+        .get(url)
+        .header("User-Agent", format!("KwDownload/{}", BACKEND_VERSION));
+    if let Ok(token) = std::env::var("GITHUB_TOKEN") {
+        let t = token.trim();
+        if !t.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", t));
+        }
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("下载更新包失败: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载更新包返回 HTTP {}", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取更新包数据流失败: {}", e))?;
+    Ok(bytes.to_vec())
+}
+
+pub async fn fetch_github_releases(client: &reqwest::Client) -> Result<Vec<GithubRelease>, String> {
+    let url = format!(
+        "{}/repos/{}/releases?per_page=30",
+        github_api_base(),
+        github_repo()
+    );
+    let val = github_get_json(client, &url).await?;
+    serde_json::from_value::<Vec<GithubRelease>>(val)
+        .map_err(|e| format!("解析 GitHub Releases 列表失败: {}", e))
+}
+
+pub async fn fetch_github_release_by_tag(
+    client: &reqwest::Client,
+    tag: &str,
+) -> Result<GithubRelease, String> {
+    let url = format!(
+        "{}/repos/{}/releases/tags/{}",
+        github_api_base(),
+        github_repo(),
+        urlencoding::encode(tag)
+    );
+    let val = github_get_json(client, &url).await?;
+    serde_json::from_value::<GithubRelease>(val)
+        .map_err(|e| format!("解析 Release {} 失败: {}", tag, e))
+}
+
+pub async fn fetch_github_latest_release(client: &reqwest::Client) -> Result<GithubRelease, String> {
+    let url = format!(
+        "{}/repos/{}/releases/latest",
+        github_api_base(),
+        github_repo()
+    );
+    if let Ok(val) = github_get_json(client, &url).await {
+        if let Ok(rel) = serde_json::from_value::<GithubRelease>(val) {
+            return Ok(rel);
+        }
+    }
+    // 回退到扫描 releases 列表中最高 SemVer 稳定版
+    let mut releases: Vec<GithubRelease> = fetch_github_releases(client)
+        .await?
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .collect();
+    releases.sort_by(|a, b| {
+        SemVer::parse(&b.tag_name).cmp(&SemVer::parse(&a.tag_name))
+    });
+    releases
+        .into_iter()
+        .next()
+        .ok_or_else(|| "仓库尚未发布任何稳定版 Release".to_string())
+}
+
+pub async fn fetch_release_version_meta(
+    client: &reqwest::Client,
+    release: &GithubRelease,
+) -> ReleaseVersionMeta {
+    if let Some(asset) = release.assets.iter().find(|a| a.name == "version.json") {
+        if let Ok(bytes) = github_download_bytes(client, &asset.browser_download_url).await {
+            if let Ok(mut meta) = serde_json::from_slice::<ReleaseVersionMeta>(&bytes) {
+                if meta.tag.is_empty() {
+                    meta.tag = release.tag_name.clone();
+                }
+                if meta.backend_version.is_empty() {
+                    meta.backend_version = release.tag_name.clone();
+                }
+                if meta.frontend_version.is_empty() {
+                    meta.frontend_version = release.tag_name.clone();
+                }
+                if meta.min_frontend_version.is_empty() {
+                    meta.min_frontend_version = "v1.0.0".to_string();
+                }
+                if meta.min_backend_version.is_empty() {
+                    meta.min_backend_version = "v1.0.0".to_string();
+                }
+                return meta;
+            }
+        }
+    }
+    ReleaseVersionMeta {
+        tag: release.tag_name.clone(),
+        backend_version: release.tag_name.clone(),
+        min_frontend_version: "v1.0.0".to_string(),
+        frontend_version: release.tag_name.clone(),
+        min_backend_version: "v1.0.0".to_string(),
+    }
+}
+
+async fn fetch_release_checksums(
+    client: &reqwest::Client,
+    release: &GithubRelease,
+) -> HashMap<String, String> {
+    if let Some(asset) = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+    {
+        if let Ok(bytes) = github_download_bytes(client, &asset.browser_download_url).await {
+            if let Ok(text) = String::from_utf8(bytes) {
+                return parse_sha256sums(&text);
+            }
+        }
+    }
+    HashMap::new()
+}
+
+fn find_frontend_asset(release: &GithubRelease) -> Option<&GithubReleaseAsset> {
+    let exact = expected_frontend_asset_name(&release.tag_name);
+    release
+        .assets
+        .iter()
+        .find(|a| a.name == exact)
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.starts_with("frontend-") && a.name.ends_with(".zip"))
+        })
+}
+
+fn find_backend_asset(release: &GithubRelease) -> Option<&GithubReleaseAsset> {
+    let exact = expected_backend_asset_name(&release.tag_name);
+    let (os, arch) = current_platform_arch();
+    let suffix_pattern = format!("-{}-{}.", os, arch);
+    release
+        .assets
+        .iter()
+        .find(|a| a.name == exact)
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.starts_with("backend-") && a.name.contains(&suffix_pattern))
+        })
+}
+
+/// 查找最适合当前后端的前端 Release：
+/// 1) 优先匹配与当前 BACKEND_VERSION 完全同名的 Release；
+/// 2) 否则查找所有正式版中满足 >= MIN_FRONTEND_VERSION 的最新版本。
+pub async fn select_release_for_frontend(
+    client: &reqwest::Client,
+    target_tag: Option<&str>,
+) -> Result<GithubRelease, String> {
+    if let Some(tag) = target_tag.filter(|t| !t.trim().is_empty()) {
+        let rel = fetch_github_release_by_tag(client, tag.trim()).await?;
+        if find_frontend_asset(&rel).is_some() {
+            return Ok(rel);
+        }
+        return Err(format!("Release {} 中未包含 frontend-*.zip 资源包", tag));
+    }
+
+    if let Ok(exact_rel) = fetch_github_release_by_tag(client, BACKEND_VERSION).await {
+        if find_frontend_asset(&exact_rel).is_some() {
+            return Ok(exact_rel);
+        }
+    }
+
+    let min_fe = SemVer::parse(MIN_FRONTEND_VERSION).unwrap_or(SemVer {
+        major: 1,
+        minor: 0,
+        patch: 0,
+        pre: None,
+    });
+    let mut candidates: Vec<(SemVer, GithubRelease)> = fetch_github_releases(client)
+        .await?
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease && find_frontend_asset(r).is_some())
+        .filter_map(|r| {
+            let v = SemVer::parse(&r.tag_name)?;
+            if v >= min_fe {
+                Some((v, r))
+            } else {
+                None
+            }
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates
+        .into_iter()
+        .next()
+        .map(|(_, r)| r)
+        .ok_or_else(|| {
+            format!(
+                "未找到满足 >= {} 的可用前端 Release 资源包",
+                MIN_FRONTEND_VERSION
+            )
+        })
+}
+
+pub async fn download_and_install_frontend_from_release(
+    client: &reqwest::Client,
+    static_dir: &Path,
+    release: &GithubRelease,
+) -> Result<String, String> {
+    let asset = find_frontend_asset(release)
+        .ok_or_else(|| format!("Release {} 缺少 frontend-*.zip 资源", release.tag_name))?;
+    let bytes = github_download_bytes(client, &asset.browser_download_url).await?;
+
+    let checksums = fetch_release_checksums(client, release).await;
+    if let Some(expected_hash) = checksums.get(&asset.name) {
+        let actual = sha256_hex(&bytes);
+        if actual != *expected_hash {
+            return Err(format!(
+                "前端包 {} SHA-256 校验失败（期望 {}，实际 {}）",
+                asset.name, expected_hash, actual
+            ));
+        }
+    }
+
+    let manifest = atomic_replace_frontend_dir(static_dir, &bytes)?;
+    Ok(manifest
+        .map(|m| m.frontend_version)
+        .unwrap_or_else(|| release.tag_name.clone()))
+}
+
+/// 后端启动自检：若本地缺少前端静态目录，自动从 GitHub Releases 下载匹配的前端包并解压。
+pub async fn ensure_frontend_assets(state: &AppState, allow_auto_download: bool) {
+    cleanup_update_artifacts();
+
+    if is_frontend_present(&state.paths.static_dir) {
+        if let Some(manifest) = read_local_frontend_manifest(&state.paths.static_dir) {
+            println!(
+                "[版本自检] 后端 {} (最低前端 {}) | 本地前端 {} (最低后端 {})",
+                BACKEND_VERSION,
+                MIN_FRONTEND_VERSION,
+                manifest.frontend_version,
+                manifest.min_backend_version
+            );
+        }
+        return;
+    }
+
+    if !allow_auto_download {
+        println!(
+            "[前端自检] 未检测到本地前端目录 ({})，当前已启用纯 API 模式 (--no-auto-frontend)",
+            state.paths.static_dir.display()
+        );
+        return;
+    }
+
+    println!(
+        "[前端自检] 本地未检测到完整前端静态目录 ({})，正在从 GitHub ({}) 自动拉取匹配前端...",
+        state.paths.static_dir.display(),
+        github_repo()
+    );
+
+    match select_release_for_frontend(&state.http_client, None).await {
+        Ok(release) => {
+            match download_and_install_frontend_from_release(
+                &state.http_client,
+                &state.paths.static_dir,
+                &release,
+            )
+            .await
+            {
+                Ok(ver) => {
+                    println!(
+                        "[前端自检] 已自动补全前端静态资源 {} -> {}",
+                        ver,
+                        state.paths.static_dir.display()
+                    );
+                }
+                Err(e) => {
+                    eprintln!("[前端自检] 自动安装前端失败（服务仍将以纯 API 模式运行）: {}", e);
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("[前端自检] 未能从 GitHub 获取前端包（服务仍将以纯 API 模式运行）: {}", e);
+        }
+    }
+}
+
+/// 判断升级到新后端时是否需要顺带更新本地前端：
+/// 当本地前端缺失，或 local_frontend < new_min_frontend，或用户强制同步更新时返回 true。
+pub fn should_update_frontend_for_backend(
+    local_frontend: Option<&str>,
+    new_min_frontend: &str,
+    force_frontend: bool,
+) -> bool {
+    if force_frontend {
+        return true;
+    }
+    let Some(local) = local_frontend.filter(|s| !s.trim().is_empty()) else {
+        return true;
+    };
+    matches!(compare_semver_str(local, new_min_frontend), Some(Ordering::Less))
+}
+
+fn find_extracted_binary(dir: &Path) -> Option<PathBuf> {
+    let expected_name = if cfg!(windows) {
+        "kwdownload-rust.exe"
+    } else {
+        "kwdownload-rust"
+    };
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        if let Ok(entries) = fs::read_dir(&cur) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.is_file() {
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if name.eq_ignore_ascii_case(expected_name)
+                            || (cfg!(windows) && name.to_lowercase().ends_with(".exe"))
+                            || (!cfg!(windows) && name.starts_with("kwdownload"))
+                        {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 清理上次热更新留下的 .old 可执行文件或临时脚本
+pub fn cleanup_update_artifacts() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let old_exe = exe.with_extension(if cfg!(windows) { "exe.old" } else { "old" });
+    if old_exe.exists() {
+        let _ = fs::remove_file(&old_exe);
+    }
+    if let Some(parent) = exe.parent() {
+        if let Ok(entries) = fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with(".kw_update_helper_") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+fn collect_restart_args() -> Vec<String> {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.iter().any(|a| a == "--no-browser") {
+        args.push("--no-browser".to_string());
+    }
+    args
+}
+
+/// 跨平台安全替换当前后端二进制并重启进程（兼容 Linux / macOS / Windows 文件占用）
+pub fn schedule_self_replace_and_restart(new_binary_path: &Path) -> Result<(), String> {
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("无法定位当前后端可执行文件路径: {}", e))?;
+    let exe_dir = current_exe
+        .parent()
+        .ok_or_else(|| "无法获取可执行文件目录".to_string())?;
+    let restart_args = collect_restart_args();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let staged = exe_dir.join(format!(
+            ".kwdownload_new_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::copy(new_binary_path, &staged)
+            .map_err(|e| format!("复制新版本后端失败: {}", e))?;
+        let mut perms = fs::metadata(&staged)
+            .map_err(|e| format!("读取权限失败: {}", e))?
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&staged, perms)
+            .map_err(|e| format!("设置可执行权限失败: {}", e))?;
+
+        // Unix 允许原子 rename 覆盖正在运行的二进制（原 inode 继续运行至进程退出）
+        fs::rename(&staged, &current_exe)
+            .map_err(|e| format!("原子替换后端文件失败: {}", e))?;
+
+        let exe_to_run = current_exe.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            let _ = std::process::Command::new(&exe_to_run)
+                .args(&restart_args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit())
+                .spawn();
+            std::process::exit(0);
+        });
+        return Ok(());
+    }
+
+    #[cfg(windows)]
+    {
+        let staged = exe_dir.join(format!(
+            ".kwdownload_new_{}.exe",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::copy(new_binary_path, &staged)
+            .map_err(|e| format!("复制新版本 exe 失败: {}", e))?;
+
+        // Windows 允许将正在运行的 exe 重命名为 .exe.old，再把新版移动到原路径
+        let old_exe = current_exe.with_extension("exe.old");
+        let _ = fs::remove_file(&old_exe);
+        if fs::rename(&current_exe, &old_exe).is_ok() {
+            if let Err(e) = fs::rename(&staged, &current_exe) {
+                let _ = fs::rename(&old_exe, &current_exe);
+                return Err(format!("替换 Windows 可执行文件失败: {}", e));
+            }
+            let exe_to_run = current_exe.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(450)).await;
+                let _ = std::process::Command::new(&exe_to_run)
+                    .args(&restart_args)
+                    .spawn();
+                std::process::exit(0);
+            });
+            return Ok(());
+        }
+
+        // 回退方案：借助后台 cmd 脚本在当前进程退出后完成替换与拉起
+        let helper = exe_dir.join(format!(
+            ".kw_update_helper_{}.cmd",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let args_joined = restart_args
+            .iter()
+            .map(|a| format!("\"{}\"", a.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let script = format!(
+            "@echo off\r\nping 127.0.0.1 -n 3 > nul\r\nmove /Y \"{}\" \"{}\"\r\nstart \"\" \"{}\" {}\r\ndel \"%~f0\"\r\n",
+            staged.display(),
+            current_exe.display(),
+            current_exe.display(),
+            args_joined
+        );
+        fs::write(&helper, script).map_err(|e| format!("创建 Windows 更新脚本失败: {}", e))?;
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", "/B", &helper.to_string_lossy()])
+                .spawn();
+            std::process::exit(0);
+        });
+        return Ok(());
+    }
+}
+
+/// 纯静态入口（仅从磁盘读取 static/，零编译期前端耦合）
+async fn handle_static_page(static_dir: &Path, filename: &str) -> Response {
+    let target = static_dir.join(filename);
+    match fs::read_to_string(&target) {
+        Ok(content) => Response::builder()
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Body::from(content))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => {
+            let notice = format!(
+                "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><title>KwDownload API Ready</title>\
+                 <body style=\"font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 20px;line-height:1.7\">\
+                 <h2>KwDownload 后端 API 服务运行中（{}）</h2>\
+                 <p>当前未在 <code>{}</code> 检测到前端静态文件（<code>{}</code>）。</p>\
+                 <p>你可以独立部署前端并指向本服务 API，或点击下方接口自动从 GitHub Releases 拉取匹配前端：</p>\
+                 <button onclick=\"fetch('/api/update/frontend',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:'{{}}'}}).then(r=>r.json()).then(d=>{{alert(d.message||JSON.stringify(d));if(d.status==='success')location.reload();}})\">立即拉取匹配前端包</button>\
+                 </body></html>",
+                BACKEND_VERSION,
+                static_dir.display(),
+                filename
+            );
+            (StatusCode::SERVICE_UNAVAILABLE, Html(notice)).into_response()
+        }
     }
+}
+
+async fn handle_root_page(State(state): State<AppState>) -> Response {
+    handle_static_page(&state.paths.static_dir, "index.html").await
+}
+
+async fn handle_atelier_page(State(state): State<AppState>) -> Response {
+    handle_static_page(&state.paths.static_dir, "atelier.html").await
+}
+
+async fn handle_version(State(state): State<AppState>) -> Json<Value> {
+    let manifest = read_local_frontend_manifest(&state.paths.static_dir);
+    let (os, arch) = current_platform_arch();
+    Json(json!({
+        "status": "success",
+        "backend_version": BACKEND_VERSION,
+        "min_frontend_version": MIN_FRONTEND_VERSION,
+        "local_frontend_version": manifest.as_ref().map(|m| m.frontend_version.clone()),
+        "local_min_backend_version": manifest.as_ref().map(|m| m.min_backend_version.clone()),
+        "frontend_ready": is_frontend_present(&state.paths.static_dir),
+        "repo": github_repo(),
+        "platform": os,
+        "arch": arch
+    }))
+}
+
+async fn handle_update_check(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let release = match fetch_github_latest_release(&state.http_client).await {
+        Ok(r) => r,
+        Err(e) => return Json(json!({ "status": "error", "message": e })),
+    };
+
+    let meta = fetch_release_version_meta(&state.http_client, &release).await;
+    let local_manifest = read_local_frontend_manifest(&state.paths.static_dir);
+    let current_frontend = query
+        .get("frontend_version")
+        .cloned()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| local_manifest.as_ref().map(|m| m.frontend_version.clone()));
+
+    let has_backend_update = matches!(
+        compare_semver_str(BACKEND_VERSION, &meta.backend_version),
+        Some(Ordering::Less)
+    );
+    let has_frontend_update = match &current_frontend {
+        Some(cur_fe) => matches!(
+            compare_semver_str(cur_fe, &meta.frontend_version),
+            Some(Ordering::Less)
+        ),
+        None => true,
+    };
+    let frontend_required_for_latest = should_update_frontend_for_backend(
+        current_frontend.as_deref(),
+        &meta.min_frontend_version,
+        false,
+    );
+    let (os, arch) = current_platform_arch();
+
+    Json(json!({
+        "status": "success",
+        "repo": github_repo(),
+        "platform": os,
+        "arch": arch,
+        "current_backend_version": BACKEND_VERSION,
+        "current_min_frontend_version": MIN_FRONTEND_VERSION,
+        "current_frontend_version": current_frontend,
+        "latest_version": release.tag_name,
+        "latest_backend_version": meta.backend_version,
+        "latest_frontend_version": meta.frontend_version,
+        "latest_min_frontend_version": meta.min_frontend_version,
+        "latest_min_backend_version": meta.min_backend_version,
+        "has_backend_update": has_backend_update,
+        "has_frontend_update": has_frontend_update,
+        "frontend_required_for_latest": frontend_required_for_latest,
+        "has_backend_asset": find_backend_asset(&release).is_some(),
+        "has_frontend_asset": find_frontend_asset(&release).is_some(),
+        "release_notes": release.body.unwrap_or_default(),
+        "release_url": release.html_url,
+        "published_at": release.published_at.unwrap_or_default()
+    }))
+}
+
+async fn handle_update_frontend(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let target_tag = payload
+        .get("target_tag")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    let release = match select_release_for_frontend(&state.http_client, target_tag).await {
+        Ok(r) => r,
+        Err(e) => return Json(json!({ "status": "error", "message": e })),
+    };
+
+    match download_and_install_frontend_from_release(
+        &state.http_client,
+        &state.paths.static_dir,
+        &release,
+    )
+    .await
+    {
+        Ok(updated_ver) => Json(json!({
+            "status": "success",
+            "updated_version": updated_ver,
+            "release_tag": release.tag_name,
+            "message": format!("前端资源已热更新至 {}，请刷新浏览器页面生效。", updated_ver)
+        })),
+        Err(e) => Json(json!({ "status": "error", "message": e })),
+    }
+}
+
+async fn apply_backend_update_flow(
+    state: AppState,
+    target_tag: Option<String>,
+    force_frontend: bool,
+) -> Json<Value> {
+    let release = if let Some(ref tag) = target_tag.as_deref().filter(|s| !s.trim().is_empty()) {
+        match fetch_github_release_by_tag(&state.http_client, tag).await {
+            Ok(r) => r,
+            Err(e) => return Json(json!({ "status": "error", "message": e })),
+        }
+    } else {
+        match fetch_github_latest_release(&state.http_client).await {
+            Ok(r) => r,
+            Err(e) => return Json(json!({ "status": "error", "message": e })),
+        }
+    };
+
+    // 1. 定位并下载对应平台架构的后端包 + SHA-256 校验
+    let Some(backend_asset) = find_backend_asset(&release) else {
+        let (os, arch) = current_platform_arch();
+        return Json(json!({
+            "status": "error",
+            "message": format!("Release {} 未包含适用于 {}/{} 的后端二进制包", release.tag_name, os, arch)
+        }));
+    };
+
+    let backend_bytes =
+        match github_download_bytes(&state.http_client, &backend_asset.browser_download_url).await {
+            Ok(b) => b,
+            Err(e) => return Json(json!({ "status": "error", "message": e })),
+        };
+
+    let checksums = fetch_release_checksums(&state.http_client, &release).await;
+    if let Some(expected_hash) = checksums.get(&backend_asset.name) {
+        let actual = sha256_hex(&backend_bytes);
+        if actual != *expected_hash {
+            return Json(json!({
+                "status": "error",
+                "message": format!("后端包 {} SHA-256 校验失败", backend_asset.name)
+            }));
+        }
+    }
+
+    let extract_dir = std::env::temp_dir().join(format!(
+        "kwdownload_backend_update_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let extract_res = if backend_asset.name.ends_with(".zip") {
+        extract_zip_safely(&backend_bytes, &extract_dir)
+    } else {
+        extract_tar_gz_safely(&backend_bytes, &extract_dir)
+    };
+    if let Err(e) = extract_res {
+        let _ = fs::remove_dir_all(&extract_dir);
+        return Json(json!({ "status": "error", "message": e }));
+    }
+
+    let Some(new_bin) = find_extracted_binary(&extract_dir) else {
+        let _ = fs::remove_dir_all(&extract_dir);
+        return Json(json!({
+            "status": "error",
+            "message": "解压后端压缩包后未找到可执行程序"
+        }));
+    };
+
+    // 2. 读取新版 Release 附带的 version.json 中的 MIN_FRONTEND_VERSION
+    let meta = fetch_release_version_meta(&state.http_client, &release).await;
+    let local_fe = read_local_frontend_manifest(&state.paths.static_dir)
+        .map(|m| m.frontend_version);
+
+    // 3. 对比本地前端版本：不兼容（或用户主动勾选同步）时才下载替换前端，否则保留原前端不动
+    let mut frontend_updated = false;
+    let mut final_frontend_ver = local_fe.clone().unwrap_or_default();
+    if should_update_frontend_for_backend(
+        local_fe.as_deref(),
+        &meta.min_frontend_version,
+        force_frontend,
+    ) {
+        match download_and_install_frontend_from_release(
+            &state.http_client,
+            &state.paths.static_dir,
+            &release,
+        )
+        .await
+        {
+            Ok(v) => {
+                frontend_updated = true;
+                final_frontend_ver = v;
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&extract_dir);
+                return Json(json!({
+                    "status": "error",
+                    "message": format!("新版后端要求前端 >= {}，但联动更新前端失败：{}", meta.min_frontend_version, e)
+                }));
+            }
+        }
+    }
+
+    // 4. 安全替换后端可执行文件并安排重启
+    if let Err(e) = schedule_self_replace_and_restart(&new_bin) {
+        let _ = fs::remove_dir_all(&extract_dir);
+        return Json(json!({ "status": "error", "message": e }));
+    }
+    let _ = fs::remove_dir_all(&extract_dir);
+
+    Json(json!({
+        "status": "success",
+        "restarting": true,
+        "backend_version": meta.backend_version,
+        "min_frontend_version": meta.min_frontend_version,
+        "frontend_updated": frontend_updated,
+        "frontend_version": final_frontend_ver,
+        "message": format!("后端 {} 已下载校验完毕，正在替换进程并重启", meta.backend_version)
+    }))
+}
+
+async fn handle_update_backend(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let target_tag = payload
+        .get("target_tag")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let force_frontend = payload
+        .get("force_frontend")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    apply_backend_update_flow(state, target_tag, force_frontend).await
+}
+
+async fn handle_update_apply(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let target_tag = payload
+        .get("target_tag")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let force_frontend = payload
+        .get("force_frontend")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    apply_backend_update_flow(state, target_tag, force_frontend).await
 }
 
 async fn handle_get_config(State(state): State<AppState>) -> Json<Value> {
@@ -1884,6 +3160,16 @@ async fn handle_kugou_download(
         .get("embed_split_lyrics")
         .and_then(|v| v.as_bool())
         .unwrap_or(embed_lyrics);
+    let elrc_lyrics = payload
+        .get("elrc_lyrics")
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            payload
+                .get("lyrics_format")
+                .and_then(|v| v.as_str())
+                .map(|s| s.eq_ignore_ascii_case("elrc"))
+        })
+        .unwrap_or(false);
 
     // 歌名规范化：歌名内嵌 "歌手 - 歌名" 时自动拆分补齐字段
     let (norm_singer, norm_title) = normalize_artist_title(&singername, &songname);
@@ -1953,6 +3239,7 @@ async fn handle_kugou_download(
         songname: songname.clone(),
         quality: quality.clone(),
         embed_lyrics,
+        elrc_lyrics,
         source: "kugou".to_string(),
         embed_split_lyrics,
         standard_hash: standard_hash.clone(),
@@ -1976,6 +3263,7 @@ async fn handle_kugou_download(
     let songname_clone = songname.clone();
     let embed_lyrics_clone = embed_lyrics;
     let embed_split_clone = embed_split_lyrics;
+    let elrc_lyrics_clone = elrc_lyrics;
 
     tokio::spawn(async move {
         // 歌词优先使用 standard_hash 匹配（与 Python 版 ly_hash 逻辑一致）
@@ -1984,7 +3272,15 @@ async fn handle_kugou_download(
         } else {
             std_hash_clone
         };
-        let lrc_text = get_kugou_lyrics(&state_clone.http_client, &ly_hash).await;
+        let lrc_text = get_kugou_krc(&state_clone.http_client, &ly_hash)
+            .await
+            .map(|krc| {
+                if elrc_lyrics_clone {
+                    convert_krc_to_elrc(&krc)
+                } else {
+                    convert_krc_to_lrc(&krc)
+                }
+            });
 
         // 歌词元数据歌名规范化：优先用 KRC/LRC 解析出的 "歌手 - 歌名" 命名
         let mut final_stem = safe_stem_clone.clone();
@@ -2038,6 +3334,7 @@ async fn handle_kugou_download(
     Json(json!({
         "status": "success",
         "task_id": task_id,
+        "elrc_lyrics": elrc_lyrics,
         "message": "已添加至下载队列"
     }))
 }
@@ -2060,6 +3357,7 @@ async fn handle_download_status(
             "songname": t.songname,
             "quality": t.quality,
             "embed_lyrics": t.embed_lyrics,
+            "elrc_lyrics": t.elrc_lyrics,
             "embed_split_lyrics": t.embed_split_lyrics,
             "embedded_files": t.embedded_files,
             "lyrics_path": t.lyrics_path,
@@ -3121,13 +4419,15 @@ async fn handle_lyrics_get(
     let lrc_path = query.get("lrc_path").cloned().unwrap_or_default();
 
     if !hash.is_empty() {
-        // 一次请求同时给出逐句 LRC 与逐字时间轴（krc_lines），前端按需选用。
+        // 一次请求同时给出逐句 LRC、逐字 eLRC 与逐字时间轴（krc_lines），前端按需选用。
         if let Some(krc_raw) = get_kugou_krc(&state.http_client, &hash).await {
             let lyrics = convert_krc_to_lrc(&krc_raw);
+            let elrc = convert_krc_to_elrc(&krc_raw);
             let krc_lines = parse_krc_lines(&krc_raw);
             return Json(json!({
                 "status": "success",
                 "lyrics": lyrics,
+                "elrc": elrc,
                 "krc_lines": krc_lines,
                 "source": "kugou"
             }));
@@ -3138,6 +4438,15 @@ async fn handle_lyrics_get(
         let cfg = load_kugou_config(&state.paths);
         let p = resolve_local_asset_path(&state.paths, &cfg, &lrc_path);
         if let Ok(content) = fs::read_to_string(p) {
+            let elrc_lines = parse_elrc_lines(&content);
+            if !elrc_lines.is_empty() {
+                return Json(json!({
+                    "status": "success",
+                    "lyrics": content,
+                    "krc_lines": elrc_lines,
+                    "is_elrc": true
+                }));
+            }
             return Json(json!({"status": "success", "lyrics": content}));
         }
     }
@@ -3364,7 +4673,8 @@ async fn handle_shutdown() -> Json<Value> {
 
 #[derive(Parser)]
 #[command(name = "kwdownload-rust")]
-#[command(about = "酷狗音乐下载器、歌词内嵌与服务一体化 Rust 实现", long_about = None)]
+#[command(version = BACKEND_VERSION)]
+#[command(about = "酷狗音乐下载器、歌词内嵌与前后端分离纯 API 服务", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -3374,16 +4684,22 @@ struct Cli {
 
     #[arg(long, default_value_t = false)]
     no_browser: bool,
+
+    /// 禁用启动时自动拉取缺失前端（适合前端独立部署到 Nginx / CDN 的纯 API 模式）
+    #[arg(long, default_value_t = false)]
+    no_auto_frontend: bool,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// 启动 Web 服务端与前端控制台（默认）
+    /// 启动 Web API 服务与静态前端托管（默认）
     Serve {
         #[arg(short, long, default_value_t = 8010)]
         port: u16,
         #[arg(long, default_value_t = false)]
         no_browser: bool,
+        #[arg(long, default_value_t = false)]
+        no_auto_frontend: bool,
     },
     /// 命令行歌曲搜索
     Search {
@@ -3395,6 +4711,8 @@ enum Commands {
     },
     /// 打印当前配置与设备指纹状态
     Config,
+    /// 输出当前后端版本与最低兼容前端版本（JSON）
+    Version,
 }
 
 // ============================================================================
@@ -3444,29 +4762,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&cfg)?);
             return Ok(());
         }
-        Some(Commands::Serve { port, no_browser }) => {
-            run_server(state, port, no_browser).await?;
+        Some(Commands::Version) => {
+            let manifest = read_local_frontend_manifest(&state.paths.static_dir);
+            let (os, arch) = current_platform_arch();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "backend_version": BACKEND_VERSION,
+                    "min_frontend_version": MIN_FRONTEND_VERSION,
+                    "local_frontend_version": manifest.as_ref().map(|m| m.frontend_version.clone()),
+                    "local_min_backend_version": manifest.as_ref().map(|m| m.min_backend_version.clone()),
+                    "platform": os,
+                    "arch": arch,
+                    "repo": github_repo(),
+                }))?
+            );
+            return Ok(());
+        }
+        Some(Commands::Serve {
+            port,
+            no_browser,
+            no_auto_frontend,
+        }) => {
+            run_server(state, port, no_browser, !no_auto_frontend).await?;
         }
         None => {
-            run_server(state, cli.port, cli.no_browser).await?;
+            run_server(state, cli.port, cli.no_browser, !cli.no_auto_frontend).await?;
         }
     }
 
     Ok(())
 }
 
-async fn run_server(state: AppState, port: u16, no_browser: bool) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_server(
+    state: AppState,
+    port: u16,
+    no_browser: bool,
+    auto_provision_frontend: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // 启动自检：若缺失前端静态目录则按 BACKEND_VERSION / MIN_FRONTEND_VERSION 自动从 GitHub Releases 补全
+    ensure_frontend_assets(&state, auto_provision_frontend).await;
+
     let cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-        .allow_headers([header::CONTENT_TYPE]);
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            HeaderName::from_static("x-frontend-version"),
+        ]);
 
-    // 字体子集（HarmonyOS Sans SC WOFF2）。注意：axum 0.7 路径参数语法是 `:name`，
-    // `{name}` 是 0.8 写法，在 0.7 下会被当字面量导致永远404。
+    let static_dir = state.paths.static_dir.clone();
+
+    // 后端纯 API 路由（/api/*）与纯静态前端目录（ServeDir）彻底解耦：
+    // 编译期不内嵌任何前端源码，前端可独立部署到 Nginx/CDN 或独立热替换 static/。
     let app = Router::new()
-        .route("/", get(handle_index))
-        .route("/app.css", get(handle_app_css))
-        .route("/fonts/:name", get(handle_font))
+        .route("/api/version", get(handle_version))
+        .route("/api/update/check", get(handle_update_check))
+        .route("/api/update/frontend", post(handle_update_frontend))
+        .route("/api/update/backend", post(handle_update_backend))
+        .route("/api/update/apply", post(handle_update_apply))
         .route("/api/config", get(handle_get_config).post(handle_save_gateway_config))
         .route("/api/config/save", post(handle_save_gateway_config))
         .route("/api/auth/status", get(handle_auth_status))
@@ -3492,13 +4853,20 @@ async fn run_server(state: AppState, port: u16, no_browser: bool) -> Result<(), 
         .route("/api/embed_lyrics", post(handle_embed_lyrics))
         .route("/api/cover_proxy", get(handle_cover_proxy))
         .route("/api/shutdown", post(handle_shutdown))
+        .route("/", get(handle_root_page))
+        .route("/atelier", get(handle_atelier_page))
+        .fallback_service(ServeDir::new(&static_dir))
         .layer(cors)
         .with_state(state);
 
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     println!("============================================================");
-    println!(" 🦀 KwDownload Rust 高性能服务单文件版本已就绪");
-    println!(" 本地 Web 服务已启动: http://localhost:{}", port);
+    println!(
+        " 🦀 KwDownload Rust 后端 {}（最低兼容前端 {}）已就绪",
+        BACKEND_VERSION, MIN_FRONTEND_VERSION
+    );
+    println!(" 本地 API / Web 服务: http://localhost:{}", port);
+    println!(" 静态前端目录: {}", static_dir.display());
     println!(" 提示: 请不要关闭该终端窗口");
     println!("============================================================");
 
@@ -3521,43 +4889,28 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_app_css_live_file_and_embedded_fallback() {
+    async fn test_decoupled_static_page_live_read_and_missing_notice() {
         let static_dir = std::env::temp_dir().join(format!(
-            "kwdownload_css_{}_{}",
+            "kwdownload_static_{}_{}",
             std::process::id(),
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&static_dir).unwrap();
-        let mut paths = AppPaths::init();
-        paths.static_dir = static_dir.clone();
-        let state = AppState {
-            paths,
-            http_client: reqwest::Client::new(),
-            tasks: Arc::new(RwLock::new(HashMap::new())),
-        };
 
-        for (on_disk, expected) in [
-            (None, EMBEDDED_APP_CSS),
-            (Some("body { color: red; }"), "body { color: red; }"),
-            (Some("body { color: blue; }"), "body { color: blue; }"),
-        ] {
-            if let Some(css) = on_disk {
-                fs::write(static_dir.join("app.css"), css).unwrap();
-            }
-            let response = handle_app_css(State(state.clone())).await;
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(
-                response.headers()[header::CONTENT_TYPE],
-                "text/css; charset=utf-8"
-            );
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            assert_eq!(body.as_ref(), expected.as_bytes());
-        }
+        // 未放置前端文件时返回 503 提示页（彻底解除编译期内嵌耦合）
+        let missing_resp = handle_static_page(&static_dir, "index.html").await;
+        assert_eq!(missing_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-        fs::remove_dir_all(static_dir).unwrap();
+        // 放置独立前端静态文件后立即热生效，无需重启后端
+        fs::write(static_dir.join("index.html"), "<h1>Decoupled UI</h1>").unwrap();
+        let live_resp = handle_static_page(&static_dir, "index.html").await;
+        assert_eq!(live_resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(live_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), b"<h1>Decoupled UI</h1>");
+
+        let _ = fs::remove_dir_all(static_dir);
     }
 
     #[test]
@@ -3878,4 +5231,134 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_convert_krc_to_elrc_and_roundtrip() {
+        let sample_krc = "[ti:青花瓷]\n[ar:周杰伦]\n[12000,2000]<0,350,0>天<350,350,0>青<700,500,0>色\n[15000,3000]<0,200,0>I<200,100,0> <300,400,0>remember\n";
+        let elrc = convert_krc_to_elrc(sample_krc);
+        assert!(elrc.contains("[ti:青花瓷]"));
+        assert!(elrc.contains("[ar:周杰伦]"));
+        assert!(elrc.contains("[00:12.00]<00:12.00>天<00:12.35>青<00:12.70>色<00:13.20>"));
+        assert!(elrc.contains("[00:15.00]<00:15.00>I <00:15.30>remember<00:15.70>"));
+        assert_eq!(parse_song_name_from_lrc(&elrc), "周杰伦 - 青花瓷");
+
+        let parsed = parse_elrc_lines(&elrc);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0]["text"], "天青色");
+        let w0 = parsed[0]["words"].as_array().unwrap();
+        assert_eq!(w0.len(), 3);
+        assert_eq!(w0[0]["text"], "天");
+        assert!((w0[0]["start"].as_f64().unwrap() - 12.0).abs() < 1e-6);
+        assert!((w0[2]["end"].as_f64().unwrap() - 13.2).abs() < 1e-6);
+        assert_eq!(parsed[1]["text"], "I remember");
+    }
+
+    #[test]
+    fn test_semver_and_linked_update_decision() {
+        assert_eq!(compare_semver_str("v1.0.0", "1.0.0"), Some(Ordering::Equal));
+        assert_eq!(compare_semver_str("v1.0.1", "v1.0.0"), Some(Ordering::Greater));
+        assert_eq!(compare_semver_str("v1.1.0", "v1.0.9"), Some(Ordering::Greater));
+        assert_eq!(compare_semver_str("v2.0.0-rc.1", "v2.0.0"), Some(Ordering::Less));
+
+        // 后端热修复 v1.0.1，MIN_FRONTEND_VERSION 仍为 v1.0.0 -> 本地 v1.0.0 前端无需替换
+        assert!(!should_update_frontend_for_backend(
+            Some("v1.0.0"),
+            "v1.0.0",
+            false
+        ));
+        // 后端破坏性升级 v1.1.0，MIN_FRONTEND_VERSION 提高到 v1.1.0 -> 本地 v1.0.0 必须联动更新
+        assert!(should_update_frontend_for_backend(
+            Some("v1.0.0"),
+            "v1.1.0",
+            false
+        ));
+        // 本地缺失前端 -> 必须补全
+        assert!(should_update_frontend_for_backend(None, "v1.0.0", false));
+        // 用户主动勾选强制同步前端 -> 更新
+        assert!(should_update_frontend_for_backend(
+            Some("v1.0.0"),
+            "v1.0.0",
+            true
+        ));
+    }
+
+    #[test]
+    fn test_sha256_and_atomic_frontend_zip_replacement() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("index.html", opts).unwrap();
+            zw.write_all(b"<html>v1.2.0</html>").unwrap();
+            zw.start_file("version.json", opts).unwrap();
+            zw.write_all(
+                br#"{"frontend_version":"v1.2.0","min_backend_version":"v1.0.0"}"#,
+            )
+            .unwrap();
+            // 故意注入路径穿越条目，验证安全解压器会忽略它
+            zw.start_file("../escaped.txt", opts).unwrap();
+            zw.write_all(b"evil").unwrap();
+            zw.finish().unwrap();
+        }
+        let zip_bytes = buf.into_inner();
+        let digest = sha256_hex(&zip_bytes);
+        let parsed_sums = parse_sha256sums(&format!("{}  frontend-v1.2.0.zip\n", digest));
+        assert_eq!(parsed_sums.get("frontend-v1.2.0.zip"), Some(&digest));
+
+        let root = std::env::temp_dir().join(format!(
+            "kwdownload_fe_replace_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let static_dir = root.join("static");
+        fs::create_dir_all(&static_dir).unwrap();
+        fs::write(static_dir.join("old.txt"), "legacy").unwrap();
+
+        let manifest = atomic_replace_frontend_dir(&static_dir, &zip_bytes)
+            .unwrap()
+            .expect("should read version.json");
+        assert_eq!(manifest.frontend_version, "v1.2.0");
+        assert_eq!(manifest.min_backend_version, "v1.0.0");
+        assert!(static_dir.join("index.html").is_file());
+        assert!(!static_dir.join("old.txt").exists());
+        assert!(!root.join("escaped.txt").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn test_handle_version_endpoint() {
+        let root = std::env::temp_dir().join(format!(
+            "kwdownload_ver_ep_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let static_dir = root.join("static");
+        fs::create_dir_all(&static_dir).unwrap();
+        fs::write(static_dir.join("index.html"), "<html>ok</html>").unwrap();
+        fs::write(
+            static_dir.join("version.json"),
+            r#"{"frontend_version":"v1.0.0","min_backend_version":"v1.0.0"}"#,
+        )
+        .unwrap();
+
+        let mut paths = AppPaths::init();
+        paths.static_dir = static_dir.clone();
+        let state = AppState {
+            paths,
+            http_client: reqwest::Client::new(),
+            tasks: Arc::new(RwLock::new(HashMap::new())),
+        };
+
+        let resp = handle_version(State(state)).await.0;
+        assert_eq!(resp["status"], "success");
+        assert_eq!(resp["backend_version"], BACKEND_VERSION);
+        assert_eq!(resp["min_frontend_version"], MIN_FRONTEND_VERSION);
+        assert_eq!(resp["local_frontend_version"], "v1.0.0");
+        assert_eq!(resp["frontend_ready"], true);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
+
+

@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>乐笺 · KwDownload — 无损音轨与艺术词笺工坊</title>
+  <meta name="description" content="KwDownload 乐笺新版界面：酷狗无损音乐下载、逐字逐句 eLRC 歌词、实时卡拉OK词幕与遵循形式美法则的艺术歌词卡工坊。" />
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(location.search);
+        if (params.get("ui") === "classic") {
+          localStorage.setItem("kw_ui_mode", "classic");
+          location.replace("/?ui=classic");
+          return;
+        }
+        localStorage.setItem("kw_ui_mode", "atelier");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./atelier.css" />
+</head>
+<body>
+  <!-- ======================================================================
+       Editorial Masthead
+       ====================================================================== -->
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a href="/atelier" class="brand" id="brandHomeLink" title="乐笺 · KwDownload">
+        <span class="brand-seal" aria-hidden="true">乐</span>
+        <span class="brand-text">
+          <span class="brand-title">乐笺 · KwDownload</span>
+          <span class="brand-sub">Archival Audio &amp; Lyric Studio</span>
+        </span>
+      </a>
+
+      <nav class="nav-tabs" aria-label="主导航">
+        <button class="nav-tab active" data-tab="search" id="navSearch">
+          搜寻 <span class="nav-en">Search</span>
+        </button>
+        <button class="nav-tab" data-tab="playlist" id="navPlaylist">
+          歌单 <span class="nav-en">Lists</span>
+        </button>
+        <button class="nav-tab" data-tab="studio" id="navStudio">
+          词笺 <span class="nav-en">Card Studio</span>
+        </button>
+        <button class="nav-tab" data-tab="library" id="navLibrary">
+          曲库 <span class="nav-en">Local</span>
+        </button>
+        <button class="nav-tab" data-tab="account" id="navAccount">
+          账务 <span class="nav-en">Account</span>
+        </button>
+      </nav>
+
+      <div class="masthead-actions">
+        <button class="status-chip" id="headerAccountChip" title="查看登录与设备状态">
+          <span class="status-dot" id="headerStatusDot"></span>
+          <span id="headerStatusText">未登录</span>
+        </button>
+
+        <div class="ui-switcher" role="group" aria-label="界面风格切换">
+          <button class="ui-switch-btn active" id="switchAtelierBtn" title="当前：乐笺艺境版">乐笺版</button>
+          <button class="ui-switch-btn" id="switchClassicBtn" title="切换回经典界面（自动记忆）">经典版</button>
+        </div>
+
+        <button class="icon-btn danger" id="shutdownBtn" title="安全关闭本地服务" aria-label="关闭服务">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M12 2v10"></path>
+            <path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======================================================================
+       Main Workspace
+       ====================================================================== -->
+  <main class="workspace">
+    <!-- ==================== VIEW 1: SEARCH ==================== -->
+    <section class="view-panel active" id="view-search" aria-labelledby="searchHeading">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">CATALOG · 01</div>
+          <h1 class="section-title" id="searchHeading">声波检索与无损典藏</h1>
+          <p class="section-desc">检索曲目、在线逐字试听、解析网关直链，并支持下载毫秒级逐字逐句 eLRC 歌词。</p>
+        </div>
+        <div class="pref-group">
+          <span class="tag tag-brass" id="activeQualityBadge">FLAC 无损</span>
+          <span class="tag tag-vermilion" id="activeLyricFmtBadge">eLRC 逐字</span>
+        </div>
+      </div>
+
+      <div class="search-hero">
+        <form class="search-bar-wrap" id="searchForm">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.35-4.35"></path>
+          </svg>
+          <input
+            type="text"
+            class="search-input"
+            id="searchInput"
+            placeholder="输入歌名、歌手或专辑名，按回车开始检索..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary" id="searchSubmitBtn">检索曲目</button>
+        </form>
+
+        <!-- Download Preferences Ribbon -->
+        <div class="pref-ribbon">
+          <div class="pref-group">
+            <span class="pref-label">目标音质</span>
+            <select class="field-select" id="globalQualitySelect" style="width: auto; padding: 6px 12px;">
+              <option value="flac">FLAC 无损音质</option>
+              <option value="high">Hi-Res / 高品 HQ</option>
+              <option value="super">臻品 SUPER</option>
+              <option value="320">320k HQ 高品质</option>
+              <option value="128">128k 标准 MP3</option>
+              <option value="magic_acappella">伴奏分离（纯人声 + 伴奏）</option>
+            </select>
+          </div>
+
+          <div class="pref-group">
+            <span class="pref-label">下载歌词格式</span>
+            <div class="segmented" role="group" aria-label="下载歌词格式">
+              <button type="button" class="segmented-item active" data-lyric-fmt="elrc" id="fmtElrcBtn">
+                逐字逐句 (eLRC)
+              </button>
+              <button type="button" class="segmented-item" data-lyric-fmt="lrc" id="fmtLrcBtn">
+                普通逐句 (LRC)
+              </button>
+            </div>
+            <span class="elrc-badge-hint" title="保留 KRC 逐字时间戳 &lt;mm:ss.xx&gt;">KRC 逐字增强</span>
+          </div>
+
+          <div class="pref-group">
+            <label class="toggle-check">
+              <input type="checkbox" id="globalEmbedLyricsCheck" checked />
+              <span>内嵌至音频</span>
+            </label>
+            <label class="toggle-check" title="点击下载时弹出选项确认是否保存逐字逐句 eLRC 歌词">
+              <input type="checkbox" id="askBeforeDownloadCheck" checked />
+              <span>下载前询问 eLRC</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Search Results Ledger -->
+      <div class="track-ledger">
+        <div class="ledger-head">
+          <span>NO.</span>
+          <span>曲目 / 演唱者</span>
+          <span>专辑</span>
+          <span>时长</span>
+          <span>规格</span>
+          <span style="text-align:right;">操作</span>
+        </div>
+        <div id="searchResultsBody">
+          <div class="empty-state">
+            <p class="empty-state-title">静候检索</p>
+            <p class="empty-state-sub">键入任意歌曲或歌手名称，探索高解析度音轨与逐字时间轴歌词。</p>
+          </div>
+        </div>
+        <div class="ledger-footer" id="searchPagination" style="display:none;">
+          <span class="control-sheet-sub" id="searchPageMeta">第 1 页</span>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm" id="prevPageBtn">上一页</button>
+            <button class="btn btn-sm" id="nextPageBtn">下一页</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Downloads Queue -->
+      <div class="queue-strip" id="downloadQueueBox" style="display:none;">
+        <div class="queue-header">
+          <h2 class="queue-title">下载队列与进度</h2>
+          <button class="btn btn-xs btn-ghost" id="clearFinishedQueueBtn">清除已完成</button>
+        </div>
+        <div class="queue-list" id="downloadQueueList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: PLAYLISTS ==================== -->
+    <section class="view-panel" id="view-playlist" aria-labelledby="playlistHeading">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">COLLECTION · 02</div>
+          <h2 class="section-title" id="playlistHeading">云端歌单与个人收藏</h2>
+          <p class="section-desc">同步已登录酷狗账号的个人歌单，支持单曲试听、艺术词卡制作与一键批量下载。</p>
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button class="btn" id="refreshPlaylistsBtn">刷新歌单</button>
+          <button class="btn btn-primary" id="batchDownloadPlaylistBtn" disabled>批量下载当前歌单</button>
+        </div>
+      </div>
+
+      <div class="playlist-layout">
+        <aside class="playlist-sidebar">
+          <div class="playlist-sidebar-head">
+            <strong style="font-family:var(--font-serif); font-size:15px;">我的歌单</strong>
+            <span class="control-sheet-sub" id="playlistTotalBadge">0 个</span>
+          </div>
+          <div class="playlist-list" id="playlistSidebarList">
+            <div class="empty-state" style="padding:36px 16px;">
+              <p class="empty-state-sub">点击「刷新歌单」或先前往「账务」扫码登录。</p>
+            </div>
+          </div>
+        </aside>
+
+        <div class="track-ledger">
+          <div class="ledger-head">
+            <span>NO.</span>
+            <span>曲目 / 演唱者</span>
+            <span>专辑</span>
+            <span>时长</span>
+            <span>规格</span>
+            <span style="text-align:right;">操作</span>
+          </div>
+          <div id="playlistTracksBody">
+            <div class="empty-state">
+              <p class="empty-state-title">请选择左侧歌单</p>
+              <p class="empty-state-sub">点选任意云端歌单后将在此列出全部曲目。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: LYRIC CARD STUDIO ==================== -->
+    <section class="view-panel" id="view-studio" aria-labelledby="studioHeading">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">ATELIER · 03</div>
+          <h2 class="section-title" id="studioHeading">艺境词笺工坊</h2>
+          <p class="section-desc">遵循黄金比例、留白韵律、视觉对比与东方纸本肌理的形式美法则，将动人歌词化作可典藏的艺术海报。</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" id="studioUsePlayingBtn">载入当前播放</button>
+          <button class="btn" id="studioRandomStyleBtn">灵感配对</button>
+          <button class="btn" id="studioCopyTextBtn">复制摘句</button>
+          <button class="btn" id="studioPrintBtn">打印 / PDF</button>
+          <button class="btn btn-ink" id="studioCopyPngBtn">复制图片</button>
+          <button class="btn btn-primary" id="studioExportPngBtn">导出高清 PNG</button>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left: Live High-DPI Canvas Preview Stage -->
+        <div class="studio-stage">
+          <div class="studio-canvas-frame">
+            <canvas id="lyricCardCanvas" width="1200" height="1600"></canvas>
+          </div>
+          <div class="studio-stage-bar">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="tag" id="studioCanvasDimTag">1200 × 1600 px</span>
+              <span class="tag tag-brass" id="studioTemplateTag">宣纸诗笺</span>
+              <span class="control-sheet-sub" id="studioColorHint">实时矢量级 Canvas 渲染</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span class="control-sheet-sub">导出倍率</span>
+              <div class="segmented" role="group" aria-label="导出倍率">
+                <button type="button" class="segmented-item active" data-export-scale="1">2x 标准</button>
+                <button type="button" class="segmented-item" data-export-scale="1.5">3x 印刷</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Editorial Studio Controls -->
+        <div class="studio-controls">
+          <!-- Sheet 1: Lyrics Selection (NEVER seeks audio!) -->
+          <div class="control-sheet">
+            <div class="control-sheet-head">
+              <div>
+                <h3 class="control-sheet-title">一 · 摘录歌词</h3>
+                <span class="control-sheet-sub">点击下方歌词行仅作勾选，不会跳转当前播放进度</span>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-xs" id="studioPickPlayingLineBtn">选当前句</button>
+                <button class="btn btn-xs btn-ghost" id="studioClearLinesBtn">清空</button>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:8px; margin-bottom:10px;">
+              <input type="text" class="field-input" id="studioQuickSearchInput" placeholder="直接在此搜索歌曲并拉取歌词..." />
+              <button type="button" class="btn btn-sm" id="studioQuickSearchBtn">搜词</button>
+            </div>
+            <div id="studioQuickSearchResults" style="display:none; margin-bottom:10px;"></div>
+
+            <div class="lyric-picker-list" id="studioLyricPicker">
+              <div style="padding:20px; text-align:center; color:var(--ink-2); font-size:12.5px;">
+                暂无载入歌词，可在下方自由编辑，或在「搜寻」中点击任意歌曲的「词卡」按钮。
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-top:12px;">
+              <label for="studioCustomLyrics">
+                <span>自定义 / 微调展示词句（每行一句）</span>
+                <span class="control-sheet-sub" id="studioLineCountLabel">4 行</span>
+              </label>
+              <textarea class="field-textarea" id="studioCustomLyrics" rows="4">山河远阔，人间烟火
+无一是你，无一不是你
+把未说完的旋律折进信笺
+待晚风翻阅下一页</textarea>
+            </div>
+          </div>
+
+          <!-- Sheet 2: 6 Formal-Beauty Templates -->
+          <div class="control-sheet">
+            <div class="control-sheet-head">
+              <h3 class="control-sheet-title">二 · 形式美流派</h3>
+              <span class="control-sheet-sub">六种视觉构图法则</span>
+            </div>
+            <div class="template-grid" id="studioTemplateGrid">
+              <button type="button" class="template-btn active" data-template="letterpress">
+                <span class="template-name">宣纸诗笺</span>
+                <span class="template-desc">棉纸肌理 · 双栏细线 · 朱砂印</span>
+              </button>
+              <button type="button" class="template-btn" data-template="vinyl">
+                <span class="template-name">黑胶封套</span>
+                <span class="template-desc">暗调唱片 · 露边黑胶 · 编号铭牌</span>
+              </button>
+              <button type="button" class="template-btn" data-template="vertical">
+                <span class="template-name">东方竖排</span>
+                <span class="template-desc">右起竖排 · 乌丝栏 · 天头留白</span>
+              </button>
+              <button type="button" class="template-btn" data-template="chromatic">
+                <span class="template-name">色域胶片</span>
+                <span class="template-desc">封面取色光晕 · 35mm 颗粒感</span>
+              </button>
+              <button type="button" class="template-btn" data-template="swiss">
+                <span class="template-name">瑞士网格</span>
+                <span class="template-desc">包豪斯非对称 · 黄金分割色块</span>
+              </button>
+              <button type="button" class="template-btn" data-template="gallery">
+                <span class="template-name">美术馆展签</span>
+                <span class="template-desc">策展画框 · 声波韵律 · 极简白墙</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Sheet 3: Proportion, Palette & Typographic Rhythm -->
+          <div class="control-sheet">
+            <div class="control-sheet-head">
+              <h3 class="control-sheet-title">三 · 比例、色域与韵律</h3>
+              <span class="control-sheet-sub">黄金尺度与呼吸感</span>
+            </div>
+
+            <div class="form-field" style="margin-bottom:12px;">
+              <label>画幅比例</label>
+              <div class="segmented" id="studioRatioGroup" style="width:100%; justify-content:space-between;">
+                <button type="button" class="segmented-item active" data-ratio="3:4">3:4 海报</button>
+                <button type="button" class="segmented-item" data-ratio="1:1">1:1 方卡</button>
+                <button type="button" class="segmented-item" data-ratio="4:5">4:5 刊物</button>
+                <button type="button" class="segmented-item" data-ratio="9:16">9:16 壁纸</button>
+                <button type="button" class="segmented-item" data-ratio="16:9">16:9 宽银幕</button>
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-bottom:12px;">
+              <label>配色方案</label>
+              <div class="palette-row" id="studioPaletteRow">
+                <button type="button" class="swatch-btn active" data-palette="auto">
+                  <span class="swatch-dot" id="autoCoverSwatchDot" style="background:linear-gradient(135deg,#B83A2A,#8C6830);"></span>
+                  封面取色
+                </button>
+                <button type="button" class="swatch-btn" data-palette="ivory">
+                  <span class="swatch-dot" style="background:#F5EFE4;"></span>宣纸暖白
+                </button>
+                <button type="button" class="swatch-btn" data-palette="obsidian">
+                  <span class="swatch-dot" style="background:#181614;"></span>松烟墨黑
+                </button>
+                <button type="button" class="swatch-btn" data-palette="prussian">
+                  <span class="swatch-dot" style="background:#152536;"></span>群青夜蓝
+                </button>
+                <button type="button" class="swatch-btn" data-palette="celadon">
+                  <span class="swatch-dot" style="background:#E4EBE4;"></span>青瓷淡绿
+                </button>
+                <button type="button" class="swatch-btn" data-palette="terracotta">
+                  <span class="swatch-dot" style="background:#3B221D;"></span>赭石暗红
+                </button>
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom:12px;">
+              <div class="form-field">
+                <label>对齐与均衡</label>
+                <div class="segmented" id="studioAlignGroup">
+                  <button type="button" class="segmented-item active" data-align="left">左构图</button>
+                  <button type="button" class="segmented-item" data-align="center">中轴对称</button>
+                  <button type="button" class="segmented-item" data-align="golden">黄金偏置</button>
+                </div>
+              </div>
+              <div class="form-field">
+                <label>字体气质</label>
+                <div class="segmented" id="studioFontGroup">
+                  <button type="button" class="segmented-item active" data-font="serif">典雅宋体</button>
+                  <button type="button" class="segmented-item" data-font="sans">现代黑体</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-field">
+                <label><span>字号尺度</span><span id="studioFontSizeVal">54px</span></label>
+                <input type="range" id="studioFontSizeRange" min="32" max="82" value="54" />
+              </div>
+              <div class="form-field">
+                <label><span>行距呼吸</span><span id="studioLineHeightVal">1.72</span></label>
+                <input type="range" id="studioLineHeightRange" min="130" max="240" value="172" />
+              </div>
+              <div class="form-field">
+                <label><span>四周留白</span><span id="studioMarginVal">11%</span></label>
+                <input type="range" id="studioMarginRange" min="6" max="18" value="11" />
+              </div>
+              <div class="form-field">
+                <label><span>纸张/胶片肌理</span><span id="studioGrainVal">35%</span></label>
+                <input type="range" id="studioGrainRange" min="0" max="100" value="35" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Sheet 4: Metadata, Cover & Seal -->
+          <div class="control-sheet">
+            <div class="control-sheet-head">
+              <h3 class="control-sheet-title">四 · 落款、封面与印章</h3>
+              <span class="control-sheet-sub">细节与仪式感</span>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom:10px;">
+              <div class="form-field">
+                <label for="studioTitleInput">曲名</label>
+                <input type="text" class="field-input" id="studioTitleInput" value="山河入梦" />
+              </div>
+              <div class="form-field">
+                <label for="studioArtistInput">演唱者</label>
+                <input type="text" class="field-input" id="studioArtistInput" value="乐笺典藏" />
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom:12px;">
+              <div class="form-field">
+                <label for="studioNoteInput">副题 / 专辑 / 寄语</label>
+                <input type="text" class="field-input" id="studioNoteInput" placeholder="如：专辑名或此刻心情" />
+              </div>
+              <div class="form-field">
+                <label for="studioSealInput">印章篆字（2-4字）</label>
+                <input type="text" class="field-input" id="studioSealInput" value="乐笺" maxlength="4" />
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom:12px;">
+              <div class="form-field">
+                <label for="studioCoverStyleSelect">封面呈现</label>
+                <select class="field-select" id="studioCoverStyleSelect">
+                  <option value="square">方形画框</option>
+                  <option value="vinyl">黑胶唱片圆盘</option>
+                  <option value="arch">拱形窗框</option>
+                  <option value="none">纯粹文字（无封面）</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="studioCoverUpload">自定义封面图</label>
+                <input type="file" id="studioCoverUpload" accept="image/*" class="field-input" style="padding:6px 10px; font-size:12px;" />
+              </div>
+            </div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:14px;">
+              <label class="toggle-check">
+                <input type="checkbox" id="studioShowSealCheck" checked />
+                <span>朱砂印章</span>
+              </label>
+              <label class="toggle-check">
+                <input type="checkbox" id="studioShowWaveCheck" checked />
+                <span>声波韵律线</span>
+              </label>
+              <label class="toggle-check">
+                <input type="checkbox" id="studioShowDateCheck" checked />
+                <span>日期落款</span>
+              </label>
+              <label class="toggle-check">
+                <input type="checkbox" id="studioShowQuoteMarkCheck" checked />
+                <span>装饰引号/栏线</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: LOCAL LIBRARY ==================== -->
+    <section class="view-panel" id="view-library" aria-labelledby="libraryHeading">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">ARCHIVE · 04</div>
+          <h2 class="section-title" id="libraryHeading">本地曲库与歌词内嵌</h2>
+          <p class="section-desc">扫描下载目录中的本地音频，试听、一键将 LRC / eLRC 歌词内嵌进音频标签，或直接送入词笺工坊。</p>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn" id="refreshLibraryBtn">重新扫描</button>
+          <button class="btn btn-primary" id="batchEmbedBtn">一键批量内嵌歌词</button>
+        </div>
+      </div>
+
+      <div class="library-toolbar">
+        <div class="segmented" id="libraryScopeGroup">
+          <button type="button" class="segmented-item active" data-scope="all">全部文件</button>
+          <button type="button" class="segmented-item" data-scope="normal">普通曲库</button>
+          <button type="button" class="segmented-item" data-scope="split">伴奏分离</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <input type="text" class="field-input" id="libraryFilterInput" placeholder="筛选本地文件名..." style="width:240px;" />
+          <span class="control-sheet-sub" id="libraryCountLabel">0 首</span>
+        </div>
+      </div>
+
+      <div class="asset-grid" id="localAssetsGrid">
+        <div class="empty-state" style="grid-column:1 / -1;">
+          <p class="empty-state-title">正在读取本地曲库</p>
+          <p class="empty-state-sub">点击「重新扫描」查看已下载的音频与歌词状态。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: ACCOUNT & GATEWAY ==================== -->
+    <section class="view-panel" id="view-account" aria-labelledby="accountHeading">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">SYSTEM · 05</div>
+          <h2 class="section-title" id="accountHeading">账号授权、网关与存储路径</h2>
+          <p class="section-desc">酷狗概念版扫码登录、设备 DFID 注册、Token 续期、VIP 免费时长领取及本地目录管理。</p>
+        </div>
+        <button class="btn" id="refreshAccountBtn">刷新状态</button>
+      </div>
+
+      <div class="account-grid">
+        <!-- Card 1: QR Login & Account Status -->
+        <div class="control-sheet">
+          <div class="control-sheet-head">
+            <h3 class="control-sheet-title">酷狗账号与扫码登录</h3>
+            <span class="tag" id="authBadgeTag">检查中</span>
+          </div>
+
+          <div class="info-kv" id="authKvPanel">
+            <span class="info-k">用户 ID</span><span class="info-v" id="authUidVal">-</span>
+            <span class="info-k">会员等级</span><span class="info-v" id="authVipVal">-</span>
+            <span class="info-k">设备 DFID</span><span class="info-v" id="authDfidVal">-</span>
+            <span class="info-k">登录凭证</span><span class="info-v" id="authTokenVal">-</span>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button class="btn btn-primary" id="startQrLoginBtn">发起扫码登录</button>
+            <button class="btn" id="registerDeviceBtn">注册设备 (DFID)</button>
+            <button class="btn" id="refreshTokenBtn">续期 Token</button>
+            <button class="btn" id="claimVipBtn">领取概念版 VIP</button>
+          </div>
+
+          <div class="qr-stage" id="qrStageBox" style="display:none;">
+            <img id="qrCodeImg" alt="酷狗登录二维码" />
+            <div id="qrStatusText" style="font-size:13px; font-weight:500;">请使用酷狗音乐 App 扫码确认</div>
+            <button class="btn btn-xs btn-ghost" id="cancelQrBtn">取消扫码</button>
+          </div>
+        </div>
+
+        <!-- Card 2: Gateway & Directory Paths -->
+        <div style="display:flex; flex-direction:column; gap:20px;">
+          <div class="control-sheet">
+            <div class="control-sheet-head">
+              <h3 class="control-sheet-title">手动导入网关链接</h3>
+              <span class="control-sheet-sub">支持抓包 v5/url 完整链接</span>
+            </div>
+            <div class="form-field" style="margin-bottom:10px;">
+              <textarea class="field-textarea" id="gatewayUrlInput" rows="3" placeholder="粘贴 https://gateway.kugou.com/v5/url?... 完整链接以提取 token/dfid/mid"></textarea>
+            </div>
+            <button class="btn btn-ink" id="saveGatewayBtn">解析并保存网关参数</button>
+          </div>
+
+          <div class="control-sheet">
+            <div class="control-sheet-head">
+              <h3 class="control-sheet-title">下载与伴奏分离目录</h3>
+              <span class="control-sheet-sub" id="pathsHealthText">路径检测中</span>
+            </div>
+
+            <div class="form-field" style="margin-bottom:12px;">
+              <label for="normalDirInput">普通歌曲下载目录</label>
+              <div style="display:flex; gap:8px;">
+                <input type="text" class="field-input" id="normalDirInput" />
+                <button class="btn btn-sm" id="browseNormalDirBtn" type="button">浏览</button>
+                <button class="btn btn-sm" id="moveNormalDirBtn" type="button" title="迁移现有文件到此目录">迁移</button>
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-bottom:14px;">
+              <label for="splitDirInput">伴奏分离存储目录</label>
+              <div style="display:flex; gap:8px;">
+                <input type="text" class="field-input" id="splitDirInput" />
+                <button class="btn btn-sm" id="browseSplitDirBtn" type="button">浏览</button>
+                <button class="btn btn-sm" id="moveSplitDirBtn" type="button" title="迁移现有分离文件到此目录">迁移</button>
+              </div>
+            </div>
+
+            <button class="btn btn-primary" id="savePathsBtn">保存路径配置</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Decoupled Version Matrix & Hot-Update Controls -->
+      <div class="control-sheet" style="margin-top:22px;">
+        <div class="control-sheet-head">
+          <div>
+            <h3 class="control-sheet-title">前后端版本兼容与热更新</h3>
+            <span class="control-sheet-sub">支持独立部署与基于最低兼容版本（SemVer）的前后端独立热更新</span>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" id="checkCompatBtn" type="button">校验兼容性</button>
+            <button class="btn btn-sm btn-primary" id="atelierCheckUpdateBtn" data-check-update type="button">检查更新</button>
+          </div>
+        </div>
+
+        <div class="info-kv" style="grid-template-columns: 140px 1fr 140px 1fr;">
+          <span class="info-k">后端当前版本</span><span class="info-v" id="verBackendVal">读取中...</span>
+          <span class="info-k">前端当前版本</span><span class="info-v" id="verFrontendVal">v1.0.0</span>
+          <span class="info-k">后端最低兼容前端</span><span class="info-v" id="verMinFrontendVal">-</span>
+          <span class="info-k">前端最低兼容后端</span><span class="info-v" id="verMinBackendVal">v1.0.0</span>
+          <span class="info-k">运行平台架构</span><span class="info-v" id="verPlatformVal">-</span>
+          <span class="info-k">部署模式</span><span class="info-v">前后端彻底分离（纯 API + 纯静态）</span>
+        </div>
+
+        <div class="form-field" style="margin-top:8px;">
+          <label for="apiBaseInput">自定义独立后端 API 地址（留空表示同源，适合前端独立部署到 Nginx / CDN）</label>
+          <div style="display:flex; gap:8px;">
+            <input type="text" class="field-input" id="apiBaseInput" placeholder="例如 http://127.0.0.1:8010（留空则使用当前域名）" />
+            <button class="btn btn-sm" id="saveApiBaseBtn" type="button">应用地址</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================================================================
+       Sticky Bottom Audiophile Vinyl Player Dock
+       ====================================================================== -->
+  <footer class="player-dock" aria-label="音频播放器">
+    <audio id="audioPlayer" preload="metadata"></audio>
+    <div class="player-dock-inner">
+      <div class="dock-now">
+        <div class="dock-disc" id="dockDisc">
+          <img id="dockCoverImg" alt="" style="display:none;" />
+        </div>
+        <div class="dock-track-text">
+          <div class="dock-title" id="dockTitle">尚未播放曲目</div>
+          <div class="dock-sub" id="dockArtist">从搜寻、歌单或本地曲库点选试听</div>
+        </div>
+      </div>
+
+      <div class="dock-center">
+        <div class="dock-transport">
+          <button class="play-btn" id="dockPlayPauseBtn" title="播放 / 暂停" aria-label="播放或暂停">
+            <svg id="dockPlayIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6,4 20,12 6,20"></polygon>
+            </svg>
+            <svg id="dockPauseIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display:none;">
+              <rect x="6" y="4" width="4" height="16"></rect>
+              <rect x="14" y="4" width="4" height="16"></rect>
+            </svg>
+          </button>
+        </div>
+        <div class="dock-scrubber">
+          <span class="dock-time" id="dockCurrentTime">00:00</span>
+          <input type="range" class="dock-range" id="dockSeekRange" min="0" max="1000" value="0" aria-label="播放进度" />
+          <span class="dock-time" id="dockTotalTime">00:00</span>
+        </div>
+      </div>
+
+      <div class="dock-right">
+        <button class="btn btn-xs" id="dockOpenKaraokeBtn">逐字词幕</button>
+        <button class="btn btn-xs" id="dockSendToStudioBtn">制词卡</button>
+        <button class="btn btn-xs btn-primary" id="dockDownloadNowBtn" disabled>下载</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ======================================================================
+       Full-Screen Word-by-Word Karaoke Lyrics Drawer
+       ====================================================================== -->
+  <div class="karaoke-drawer" id="karaokeDrawer" aria-hidden="true">
+    <div class="karaoke-bg-glow" id="karaokeBgGlow"></div>
+    <div class="karaoke-top">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <span class="tag tag-brass" style="background:rgba(248,229,200,0.12); color:#F8E5C8; border-color:rgba(248,229,200,0.22);" id="karaokeModeTag">KRC 逐字模式</span>
+        <span style="font-size:12.5px; color:rgba(244,239,230,0.6);">点击任意词句可跳转播放进度</span>
+      </div>
+      <div style="display:flex; gap:10px;">
+        <button class="btn btn-sm" id="karaokeToStudioBtn" style="background:rgba(255,255,255,0.1); color:#FCF9F2; border-color:rgba(255,255,255,0.2);">用此曲制作词卡</button>
+        <button class="btn btn-sm" id="closeKaraokeBtn" style="background:rgba(255,255,255,0.1); color:#FCF9F2; border-color:rgba(255,255,255,0.2);">收起词幕</button>
+      </div>
+    </div>
+    <div class="karaoke-body">
+      <div class="karaoke-sleeve">
+        <div class="karaoke-cover-wrap">
+          <img id="karaokeCoverImg" alt="" style="display:none;" />
+        </div>
+        <div>
+          <h2 class="karaoke-song-title" id="karaokeSongTitle">尚未播放</h2>
+          <p class="karaoke-song-artist" id="karaokeSongArtist">-</p>
+        </div>
+      </div>
+      <div class="karaoke-lyrics-scroll" id="karaokeLyricsScroll">
+        <div style="color:rgba(244,239,230,0.5); font-family:var(--font-serif); font-size:20px;">
+          播放歌曲后将自动加载酷狗 KRC 逐字时间轴歌词...
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       Modal 1: Download Options & eLRC Word-by-Word Lyrics Prompt
+       ====================================================================== -->
+  <div class="modal-backdrop" id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="downloadModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 class="modal-title" id="downloadModalTitle">下载选项与歌词格式</h3>
+        <button class="icon-btn" id="closeDownloadModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="padding:10px 14px; border-radius:8px; background:var(--paper-0); border:1px solid var(--rule);">
+          <div style="font-family:var(--font-serif); font-size:16px; font-weight:700;" id="dlModalSongName">-</div>
+          <div style="font-size:12.5px; color:var(--ink-2);" id="dlModalArtistName">-</div>
+        </div>
+
+        <div class="form-field">
+          <label for="dlModalQualitySelect">下载音质</label>
+          <select class="field-select" id="dlModalQualitySelect">
+            <option value="flac">FLAC 无损音质</option>
+            <option value="high">Hi-Res / 高品 HQ</option>
+            <option value="super">臻品 SUPER</option>
+            <option value="320">320k HQ 高品质</option>
+            <option value="128">128k 标准 MP3</option>
+            <option value="magic_acappella">伴奏分离（纯人声 + 伴奏）</option>
+          </select>
+        </div>
+
+        <div>
+          <div style="font-size:12.5px; font-weight:600; color:var(--ink-1); margin-bottom:8px;">
+            是否保存「逐字逐句」增强歌词（eLRC）？
+          </div>
+          <div class="choice-grid">
+            <div class="choice-card selected" data-modal-elrc="true" id="dlChoiceElrc">
+              <div class="choice-card-title">
+                <span>逐字逐句 · eLRC</span>
+                <span class="tag tag-vermilion">推荐</span>
+              </div>
+              <div class="choice-card-desc">保留 KRC 毫秒级逐字时间戳，兼容 Salt Player、MusicBee、LX Music 等现代播放器卡拉OK逐字点亮。</div>
+              <div class="choice-card-code">[00:12.00]&lt;00:12.00&gt;天&lt;00:12.35&gt;青&lt;00:12.70&gt;色</div>
+            </div>
+            <div class="choice-card" data-modal-elrc="false" id="dlChoiceLrc">
+              <div class="choice-card-title">
+                <span>普通逐句 · LRC</span>
+                <span class="tag">经典</span>
+              </div>
+              <div class="choice-card-desc">传统逐行时间戳格式，文件更简洁，适合车载机或仅支持基础 LRC 的老式播放器。</div>
+              <div class="choice-card-code">[00:12.00]天青色等烟雨</div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <label class="toggle-check">
+            <input type="checkbox" id="dlModalEmbedCheck" checked />
+            <span>下载完成后自动将歌词内嵌至音频文件（MP3 / FLAC / M4A）</span>
+          </label>
+          <label class="toggle-check">
+            <input type="checkbox" id="dlModalRememberCheck" />
+            <span>记住本次选择，后续点击下载不再弹窗询问（可随时在顶部偏好栏更改）</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="cancelDownloadModalBtn">取消</button>
+        <button class="btn btn-primary" id="confirmDownloadModalBtn">确认开始下载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       Modal 2: Forge Direct Link Inspector
+       ====================================================================== -->
+  <div class="modal-backdrop" id="forgeModal" role="dialog" aria-modal="true" aria-labelledby="forgeModalTitle">
+    <div class="modal-dialog" style="max-width:600px;">
+      <div class="modal-head">
+        <h3 class="modal-title" id="forgeModalTitle">直链与网关签名详情</h3>
+        <button class="icon-btn" id="closeForgeModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-family:var(--font-serif); font-size:15.5px; font-weight:700;" id="forgeSongLabel">-</div>
+        <div class="form-field">
+          <label>音频直链 (Download URL)</label>
+          <textarea class="field-textarea" id="forgeDirectUrl" rows="3" readonly></textarea>
+        </div>
+        <div class="form-field">
+          <label>签名网关链接 (Gateway URL)</label>
+          <textarea class="field-textarea" id="forgeGatewayUrl" rows="3" readonly></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="copyForgeDirectBtn">复制音频直链</button>
+        <button class="btn" id="copyForgeGatewayBtn">复制网关链接</button>
+        <a class="btn btn-primary" id="openForgeDirectLink" href="#" target="_blank" rel="noopener">浏览器打开直链</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       Modal 3: Local Lyric Viewer / Embedder
+       ====================================================================== -->
+  <div class="modal-backdrop" id="embedModal" role="dialog" aria-modal="true" aria-labelledby="embedModalTitle">
+    <div class="modal-dialog" style="max-width:580px;">
+      <div class="modal-head">
+        <h3 class="modal-title" id="embedModalTitle">编辑并内嵌歌词</h3>
+        <button class="icon-btn" id="closeEmbedModalBtn" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:13px; color:var(--ink-2);" id="embedTargetLabel">-</div>
+        <div class="form-field">
+          <label for="embedLyricTextarea">歌词文本（支持标准 LRC 与逐字 eLRC）</label>
+          <textarea class="field-textarea" id="embedLyricTextarea" rows="10" placeholder="可粘贴 LRC / eLRC 歌词文本..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="cancelEmbedModalBtn">取消</button>
+        <button class="btn btn-primary" id="confirmEmbedModalBtn">写入音频标签</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="./version-guard.js"></script>
+  <script src="./atelier.js"></script>
+</body>
+</html>

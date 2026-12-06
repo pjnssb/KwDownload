@@ -1,4 +1,4 @@
-name: Build
+name: CI Build & Decoupling Check
 
 on:
   push:
@@ -7,8 +7,53 @@ on:
     branches: [main]
 
 jobs:
-  build:
-    runs-on: windows-latest
+  frontend-check:
+    name: Frontend Static & Decoupling Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify zero compile-time frontend embedding in backend
+        run: |
+          if grep -nE 'include_(str|bytes)!\s*\([^)]*static/' src/main.rs; then
+            echo "ERROR: Backend must not embed static/ assets at compile time!"
+            exit 1
+          fi
+          echo "OK: Backend is strictly decoupled from static/."
+
+      - name: Validate static/version.json and frontend JS syntax
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = JSON.parse(fs.readFileSync("static/version.json", "utf8"));
+            if (!/^v\d+\.\d+\.\d+/.test(v.frontend_version)) throw new Error("Invalid frontend_version");
+            if (!/^v\d+\.\d+\.\d+/.test(v.min_backend_version)) throw new Error("Invalid min_backend_version");
+            console.log("Frontend manifest OK:", v);
+          '
+          node --check static/version-guard.js
+          node --check static/atelier.js
+          python3 -c '
+          import re, subprocess, tempfile
+          html = open("static/index.html", encoding="utf-8").read()
+          for idx, block in enumerate(re.findall(r"<script>(.*?)</script>", html, re.S)):
+              with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as f:
+                  f.write(block)
+                  f.flush()
+                  subprocess.run(["node", "--check", f.name], check=True)
+          print("Classic index.html inline scripts OK")
+          '
+
+  backend-build:
+    name: Backend Check & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -21,8 +66,8 @@ jobs:
       - name: Check
         run: cargo check --all-targets
 
-      - name: Test
-        run: cargo test
+      - name: Test (unit & decoupling tests)
+        run: cargo test -- --skip test_live_kugou_qr_api
 
       - name: Build release
         run: cargo build --release

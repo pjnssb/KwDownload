@@ -1,9 +1,9 @@
 [package]
 name = "kwdownload-rust"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["pjnssb"]
-description = "KuGou Music Downloader, Lyric Embedder & Web/CLI Server in Rust"
+description = "KuGou Music Downloader, Lyric Embedder & Decoupled Web/CLI Server in Rust"
 license = "GPL-3.0-only"
 
 [dependencies]
@@ -14,7 +14,10 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 md-5 = "0.10"
+sha2 = "0.10"
 flate2 = "1.0"
+tar = "0.4"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
 base64 = "0.22"
 uuid = { version = "1.8", features = ["v4"] }
 rand = "0.8"

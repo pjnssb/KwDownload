@@ -1,0 +1,263 @@
+name: Release Cross-Compile & Separate Assets
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release version tag (e.g. v1.0.0; defaults to Cargo.toml version)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Extract Version Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      backend_version: ${{ steps.meta.outputs.backend_version }}
+      min_frontend_version: ${{ steps.meta.outputs.min_frontend_version }}
+      frontend_version: ${{ steps.meta.outputs.frontend_version }}
+      min_backend_version: ${{ steps.meta.outputs.min_backend_version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse SemVer & generate version.json
+        id: meta
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          cargo = open("Cargo.toml", encoding="utf-8").read()
+          m_ver = re.search(r'^version\s*=\s*"([^"]+)"', cargo, re.M)
+          assert m_ver, "Cargo.toml version not found"
+          backend_ver = "v" + m_ver.group(1).lstrip("v")
+
+          main_rs = open("src/main.rs", encoding="utf-8").read()
+          m_min_fe = re.search(r'MIN_FRONTEND_VERSION\s*:\s*&str\s*=\s*"([^"]+)"', main_rs)
+          assert m_min_fe, "MIN_FRONTEND_VERSION not found in src/main.rs"
+          min_fe = m_min_fe.group(1)
+
+          fe_manifest = json.load(open("static/version.json", encoding="utf-8"))
+          fe_ver = fe_manifest["frontend_version"]
+          min_be = fe_manifest["min_backend_version"]
+
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          tag = input_tag if input_tag else (ref_name if ref_name.startswith("v") else backend_ver)
+
+          meta = {
+              "tag": tag,
+              "backend_version": backend_ver,
+              "min_frontend_version": min_fe,
+              "frontend_version": fe_ver,
+              "min_backend_version": min_be,
+          }
+          os.makedirs("dist-meta", exist_ok=True)
+          with open("dist-meta/version.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={tag}\n")
+              out.write(f"backend_version={backend_ver}\n")
+              out.write(f"min_frontend_version={min_fe}\n")
+              out.write(f"frontend_version={fe_ver}\n")
+              out.write(f"min_backend_version={min_be}\n")
+
+          print("Generated version.json:", json.dumps(meta, indent=2))
+          PY
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+
+      - name: Upload version.json artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: version-meta
+          path: dist-meta/version.json
+
+  build-frontend:
+    name: Package Frontend (${{ needs.prepare.outputs.version }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate frontend static assets
+        run: |
+          node --check static/version-guard.js
+          node --check static/atelier.js
+          test -f static/index.html
+          test -f static/atelier.html
+          test -f static/version.json
+
+      - name: Build frontend-${VERSION}.zip
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p dist-frontend
+          (cd static && zip -r "../dist-frontend/frontend-${VERSION}.zip" .)
+          ls -lh dist-frontend/
+
+      - name: Upload frontend package
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-asset
+          path: dist-frontend/frontend-*.zip
+
+  build-backend:
+    name: Build Backend (${{ matrix.platform }}-${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux
+            arch: amd64
+            ext: tar.gz
+            bin: kwdownload-rust
+            run_tests: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+            arch: amd64
+            ext: zip
+            bin: kwdownload-rust.exe
+            run_tests: true
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos
+            arch: arm64
+            ext: tar.gz
+            bin: kwdownload-rust
+            run_tests: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            platform: macos
+            arch: amd64
+            ext: tar.gz
+            bin: kwdownload-rust
+            run_tests: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Run unit tests
+        if: ${{ matrix.run_tests }}
+        run: cargo test -- --skip test_live_kugou_qr_api
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package backend archive (Unix tar.gz)
+        if: ${{ matrix.ext == 'tar.gz' }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ASSET_NAME: backend-${{ needs.prepare.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+        run: |
+          mkdir -p dist-backend staging
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "staging/${{ matrix.bin }}"
+          chmod +x "staging/${{ matrix.bin }}"
+          cp LICENSE LICENSE-HarmonyOS-Sans.txt README.md staging/
+          tar -czf "dist-backend/${ASSET_NAME}" -C staging .
+          ls -lh dist-backend/
+
+      - name: Package backend archive (Windows zip)
+        if: ${{ matrix.ext == 'zip' }}
+        shell: pwsh
+        env:
+          ASSET_NAME: backend-${{ needs.prepare.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.zip
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-backend, staging | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\${{ matrix.bin }}" "staging\${{ matrix.bin }}"
+          Copy-Item "LICENSE", "LICENSE-HarmonyOS-Sans.txt", "README.md", "start.bat" "staging\"
+          Compress-Archive -Path "staging\*" -DestinationPath "dist-backend\${env:ASSET_NAME}" -Force
+          Get-ChildItem dist-backend
+
+      - name: Upload backend package
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist-backend/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-frontend, build-backend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum backend-* frontend-* version.json > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.version }}
+          BE_VER: ${{ needs.prepare.outputs.backend_version }}
+          MIN_FE: ${{ needs.prepare.outputs.min_frontend_version }}
+          FE_VER: ${{ needs.prepare.outputs.frontend_version }}
+          MIN_BE: ${{ needs.prepare.outputs.min_backend_version }}
+        run: |
+          cat > release_notes.md <<EOF
+          ## KwDownload ${TAG}
+
+          前后端彻底分离发布：后端二进制包与前端静态资源包独立归档，支持基于最低兼容版本的独立热更新。
+
+          ### 版本与兼容性声明
+
+          | 组件 | 当前版本 | 最低兼容对端版本 |
+          | :--- | :--- | :--- |
+          | **后端 (Backend)** | \`${BE_VER}\` | \`MIN_FRONTEND_VERSION = ${MIN_FE}\` |
+          | **前端 (Frontend)** | \`${FE_VER}\` | \`MIN_BACKEND_VERSION = ${MIN_BE}\` |
+
+          ### 独立资产说明
+
+          - **后端二进制包**（按操作系统与 CPU 架构独立打包）：
+            - \`backend-${TAG}-linux-amd64.tar.gz\`
+            - \`backend-${TAG}-windows-amd64.zip\`
+            - \`backend-${TAG}-macos-arm64.tar.gz\`
+            - \`backend-${TAG}-macos-amd64.tar.gz\`
+          - **前端纯静态包**：\`frontend-${TAG}.zip\`（仅下载后端也可在首次启动时自动拉取并解压）
+          - **版本元数据与校验**：\`version.json\`、\`SHA256SUMS.txt\`
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "KwDownload ${TAG}" --notes-file release_notes.md
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "KwDownload ${TAG}" \
+              --notes-file release_notes.md
+          fi

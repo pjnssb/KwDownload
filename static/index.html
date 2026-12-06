@@ -5,6 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <script>
+// Cached UI style switcher: remembers Classic (留声) vs New Atelier (乐笺) automatically.
+try {
+    const params = new URLSearchParams(location.search);
+    const uiParam = params.get("ui");
+    if (uiParam === "classic") {
+        localStorage.setItem("kw_ui_mode", "classic");
+        if (history.replaceState) history.replaceState(null, "", "/" + (location.hash || ""));
+    } else if (uiParam === "atelier") {
+        localStorage.setItem("kw_ui_mode", "atelier");
+        location.replace("/atelier");
+    } else {
+        const cachedUi = localStorage.getItem("kw_ui_mode");
+        if (cachedUi === null || cachedUi === "atelier") {
+            localStorage.setItem("kw_ui_mode", "atelier");
+            location.replace("/atelier");
+        }
+    }
+} catch {}
 // Apply the saved theme before stylesheets or body can paint. Explicit choice wins over OS preference.
 try {
     const saved = localStorage.getItem("kw_theme");
@@ -132,6 +150,9 @@ try {
 
                 <span class="kbd-hint">Ctrl K</span>
             </div>
+            <button class="btn btn-xs" id="switchAtelierUiBtn" title="切换至全新「乐笺」艺境界面（自动记忆）" style="white-space:nowrap">
+                <svg class="icon icon-sm"><use href="#i-sparkles"></use></svg>乐笺新版
+            </button>
             <button class="icon-btn" id="themeToggle" title="切换主题">
                 <svg class="icon"><use href="#i-moon" id="themeIcon"></use></svg>
             </button>
@@ -191,7 +212,7 @@ try {
                     <div class="batch-bar" id="batchBar">
                         <button class="btn btn-sm" id="selectVisibleBtn">全选当前页</button>
                         <strong id="batchCount">已选 0 首</strong>
-                        <div class="batch-preferences"><label for="batchQualitySelect">音质</label><select id="batchQualitySelect"><option value="128">标准 128K</option><option value="320" selected>高品 320K</option><option value="flac">无损 FLAC</option></select><label><input id="batchEmbedCheck" type="checkbox" checked> 内嵌歌词</label></div>
+                        <div class="batch-preferences"><label for="batchQualitySelect">音质</label><select id="batchQualitySelect"><option value="128">标准 128K</option><option value="320" selected>高品 320K</option><option value="flac">无损 FLAC</option></select><label><input id="batchEmbedCheck" type="checkbox" checked> 内嵌歌词</label><label title="保留 KRC 毫秒级逐字时间戳"><input id="batchElrcCheck" type="checkbox" checked> 逐字 eLRC</label></div>
                         <span class="spacer"></span>
                         <button class="btn btn-sm btn-primary" id="batchDownloadBtn">批量下载</button>
                         <button class="btn btn-sm" id="batchLinkBtn">批量生成链接</button>
@@ -368,6 +389,24 @@ try {
                         </div>
 
                         <div class="card">
+                            <div class="card-head"><div><h3>版本与软件更新</h3><p>前后端独立热更新 · 最低兼容版本校验</p></div></div>
+                            <div class="card-pad stack">
+                                <div class="field-row" style="flex-wrap:wrap;gap:12px;font-size:13px">
+                                    <span>后端：<strong id="verBackendVal">读取中…</strong>（最低前端 <strong id="verMinFrontendVal">-</strong>）</span>
+                                    <span>前端：<strong id="verFrontendVal">v1.0.0</strong>（最低后端 <strong id="verMinBackendVal">v1.0.0</strong>）</span>
+                                    <span>平台：<strong id="verPlatformVal">-</strong></span>
+                                </div>
+                                <div class="field-row" style="flex-wrap:wrap">
+                                    <button class="btn btn-sm btn-primary" id="classicCheckUpdateBtn" data-check-update><svg class="icon icon-sm"><use href="#i-refresh"></use></svg>检查更新</button>
+                                    <button class="btn btn-sm" id="classicCheckCompatBtn">校验版本兼容性</button>
+                                </div>
+                                <div class="help">
+                                    「检查更新」将查询 GitHub Releases 最新版本；若新版后端仍兼容当前前端，将仅热更新后端而保留前端不动。
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card">
                             <div class="card-head"><div><h3>维护</h3><p>后台服务与账号状态</p></div></div>
                             <div class="card-pad stack">
                                 <div class="field-row" style="flex-wrap:wrap">
@@ -460,6 +499,13 @@ try {
             <div id="qualityList"></div>
             <div class="options-block" id="lyricsOptions" style="display:none">
                 <strong>歌词整理</strong>
+                <label class="switch" id="elrcLyricsRow">
+                    <input id="elrcLyricsCheck" type="checkbox" checked>
+                    <span class="track"></span>
+                    <span class="switch-text">逐字逐句歌词（eLRC）
+                        <small>保留酷狗 KRC 毫秒级逐字时间戳（&lt;mm:ss.xx&gt;），关闭则保存普通逐句 LRC。</small>
+                    </span>
+                </label>
                 <label class="switch" id="embedLyricsRow">
                     <input id="embedLyricsCheck" type="checkbox">
                     <span class="track"></span>
@@ -673,6 +719,7 @@ try {
         </div>
     </div>
 </div>
+<script src="./version-guard.js"></script>
 <script>
 "use strict";
 
@@ -823,7 +870,12 @@ const api = {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), url.startsWith('/api/select_dir') ? 600000 : 60000);
         try {
-            const res = await fetch(url, { ...options, signal: options.signal || controller.signal });
+            const targetUrl = window.KwVersionGuard ? window.KwVersionGuard.apiUrl(url) : url;
+            const headers = new Headers(options.headers || {});
+            if (window.KwVersionGuard?.state?.frontendVersion) {
+                headers.set("X-Frontend-Version", window.KwVersionGuard.state.frontendVersion);
+            }
+            const res = await fetch(targetUrl, { ...options, headers, signal: options.signal || controller.signal });
             const text = await res.text();
             let data;
             try { data = text ? JSON.parse(text) : {}; }
@@ -1417,7 +1469,8 @@ function buildPayload(song, quality, extras = {}) {
 function getEmbedOptions() {
     return {
         embed_lyrics: !!$("embedLyricsCheck")?.checked,
-        embed_split_lyrics: !!$("embedSplitLyricsCheck")?.checked
+        embed_split_lyrics: !!$("embedSplitLyricsCheck")?.checked,
+        elrc_lyrics: !!$("elrcLyricsCheck")?.checked
     };
 }
 
@@ -1716,8 +1769,10 @@ function openQualityDialog(song, action, mode = "standard") {
 
     const storeEmbed = localStorage.getItem("kugou_embed_lyrics_default");
     const storeSplit = localStorage.getItem("kugou_embed_split_lyrics_default");
+    const storeElrc = localStorage.getItem("kugou_elrc_lyrics_default");
     $("embedLyricsCheck").checked = storeEmbed !== null ? storeEmbed === "1" : true;
     $("embedSplitLyricsCheck").checked = storeSplit !== null ? storeSplit === "1" : true;
+    if ($("elrcLyricsCheck")) $("elrcLyricsCheck").checked = storeElrc !== null ? storeElrc === "1" : true;
 
     const downloaded = isSongDownloadedLocally(song);
     $("qualityModalTitle").textContent = mode === "magic"
@@ -1794,6 +1849,7 @@ async function startDownload(song, quality, { silent = false } = {}) {
         try {
             localStorage.setItem('kugou_embed_lyrics_default', embed.embed_lyrics ? '1' : '0');
             localStorage.setItem('kugou_embed_split_lyrics_default', embed.embed_split_lyrics ? '1' : '0');
+            localStorage.setItem('kugou_elrc_lyrics_default', embed.elrc_lyrics ? '1' : '0');
         } catch { /* Storage failure must not prevent submission. */ }
         const result = await workflowSubmitPayload(song, quality, buildPayload(song, quality, embed));
         if (!silent) toast(result.skipped ? result.message : '已加入下载队列：' + getSinger(song) + ' - ' + getTitle(song), result.skipped ? 'info' : 'success');
@@ -1995,7 +2051,8 @@ function taskToPayload(task) {
         singername: task.singername || "未知歌手",
         songname: task.songname || "未知歌曲",
         embed_lyrics: !!task.embed_lyrics,
-        embed_split_lyrics: !!task.embed_split_lyrics
+        embed_split_lyrics: !!task.embed_split_lyrics,
+        elrc_lyrics: !!task.elrc_lyrics
     };
 }
 
@@ -2533,6 +2590,13 @@ function bindModals() {
 
     $("themeToggle").addEventListener("click", toggleTheme);
     $("themeToggleSide").addEventListener("click", toggleTheme);
+    $("switchAtelierUiBtn")?.addEventListener("click", () => {
+        try { localStorage.setItem("kw_ui_mode", "atelier"); } catch {}
+        location.href = "/atelier";
+    });
+    $("classicCheckCompatBtn")?.addEventListener("click", () => {
+        window.KwVersionGuard?.checkCompatibility({ silentOnOk: false });
+    });
 }
 
 /* ============================================================================
@@ -2590,7 +2654,7 @@ function parseLyricText(raw) {
     const lines = []; let offset = Number(String(raw).match(/\[offset:([+-]?\d+)\]/i)?.[1] || 0) / 1000;
     String(raw || '').split(/\r?\n/).forEach(row => {
         const stamps = [...row.matchAll(/\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
-        const text = row.replace(/\[[^\]]*\]/g,'').trim();
+        const text = row.replace(/\[[^\]]*\]/g,'').replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g,'').trim();
         if (!text || (!stamps.length && /^\[[a-z]+:/i.test(row))) return;
         if (stamps.length) stamps.forEach(m => lines.push({time:Number(m[1])*60+Number(m[2])+Number('0.'+(m[3] || '0'))+offset,text}));
         else lines.push({time:null,text});
@@ -2807,13 +2871,17 @@ function workflowFindActive(payload) {
 }
 function workflowBatchOptions() {
     const code = $('batchQualitySelect')?.value || '320';
-    return { code: ['128', '320', 'flac'].includes(code) ? code : '320', embed: !!$('batchEmbedCheck')?.checked };
+    return {
+        code: ['128', '320', 'flac'].includes(code) ? code : '320',
+        embed: !!$('batchEmbedCheck')?.checked,
+        elrc: $('batchElrcCheck') ? !!$('batchElrcCheck').checked : localStorage.getItem('kugou_elrc_lyrics_default') !== '0'
+    };
 }
 function workflowBatchRow(song, options) {
     const quality = buildQualityOptions(song).find(q => q.code === options.code);
     return {
         song: workflowClone(song), key: songKey(song), quality: options.code,
-        payload: quality ? buildPayload(song, quality, { embed_lyrics: options.embed, embed_split_lyrics: false }) : null,
+        payload: quality ? buildPayload(song, quality, { embed_lyrics: options.embed, embed_split_lyrics: false, elrc_lyrics: !!options.elrc }) : null,
         status: 'pending', message: quality ? '等待提交' : '此歌曲不支持所选音质', taskId: ''
     };
 }
@@ -2944,9 +3012,9 @@ function workflowRenderBatchResults() {
 
 /* Download history: allowlist persisted fields, never store configuration/auth. */
 const workflowTaskFields = ['id', 'singername', 'songname', 'quality', 'status', 'progress', 'downloaded', 'total',
-    'path', 'error_msg', 'standard_hash', 'song_hash', 'album_id', 'album_audio_id', 'embed_lyrics', 'embed_split_lyrics',
+    'path', 'error_msg', 'standard_hash', 'song_hash', 'album_id', 'album_audio_id', 'embed_lyrics', 'elrc_lyrics', 'embed_split_lyrics',
     'embedded_files', 'lyrics_path', 'embed_error', 'split_files', '_createdAt', '_connection_error'];
-const workflowPayloadFields = ['song_hash', 'standard_hash', 'album_id', 'album_audio_id', 'quality', 'singername', 'songname', 'embed_lyrics', 'embed_split_lyrics'];
+const workflowPayloadFields = ['song_hash', 'standard_hash', 'album_id', 'album_audio_id', 'quality', 'singername', 'songname', 'embed_lyrics', 'elrc_lyrics', 'embed_split_lyrics'];
 function workflowPick(object, fields) {
     const result = {};
     for (const key of fields) if (object && Object.prototype.hasOwnProperty.call(object, key)) result[key] = object[key];
@@ -3438,12 +3506,12 @@ const frontendListeningEnhancements = (() => {
         } else { const local = localSongMatch(song); if (local?.lrc_path) return local.lrc_path; }
         return song._taskId ? state.tasks.get(song._taskId)?.lyrics_path || '' : '';
     }
-    async function showLyrics(song) {
+    async function showLyrics(song, { selectMode = false } = {}) {
         if (!song) return;
         const version = ++lyricVersion;
-        lyric.song = { ...song }; lyric.identity = identity(song); lyric.selected.clear(); lyric.mode = false; lyric.card = null;
+        lyric.song = { ...song }; lyric.identity = identity(song); lyric.selected.clear(); lyric.mode = Boolean(selectMode); lyric.card = null;
         activeLyricLines = []; $('lyricsReader').dataset.song = lyric.identity;
-        $('readerTitle').textContent = getTitle(song); $('readerMeta').textContent = getSinger(song) + ' · 读取歌词中';
+        $('readerTitle').textContent = selectMode ? `${getTitle(song)} · 歌词卡` : getTitle(song); $('readerMeta').textContent = getSinger(song) + ' · 读取歌词中';
         $('lyricsReader').textContent = '正在找歌词…'; $('copyLyricsBtn').disabled = true;
         ['quoteSong', 'quoteArtist', 'quoteLines', 'quoteFooter'].forEach(id => { $(id).textContent = ''; });
         hideModal('quoteCardModal'); syncLyricSelection(); showModal('lyricsModal');
@@ -3465,7 +3533,7 @@ const frontendListeningEnhancements = (() => {
             activeLyricLines = lines; const fragment = document.createDocumentFragment();
             lines.forEach((line, index) => { const node = button(line.text, 'lyric-line'); node.dataset.line = String(index); fragment.appendChild(node); });
             $('lyricsReader').replaceChildren(fragment);
-            $('readerMeta').textContent = getSinger(song) + ' · ' + source + ' · ' + (key === identity(listening.song) ? '点击歌词可跳转播放' : '歌词预览');
+            $('readerMeta').textContent = getSinger(song) + ' · ' + source + ' · ' + (lyric.mode ? '点句选择摘句（不会跳转播放）' : (key === identity(listening.song) ? '点击歌词可跳转播放' : '歌词预览'));
             $('copyLyricsBtn').disabled = false; syncLyricSelection(); syncLyricPosition();
         } catch (error) {
             if (!isCurrent()) return;
@@ -3477,6 +3545,8 @@ const frontendListeningEnhancements = (() => {
         const node = event.target.closest('[data-line]'); if (!node) return;
         const index = Number(node.dataset.line), line = activeLyricLines[index]; if (!line) return;
         if (lyric.mode) {
+            event.preventDefault();
+            event.stopPropagation();
             if (lyric.selected.has(index)) lyric.selected.delete(index);
             else if (lyric.selected.size < 8) lyric.selected.add(index);
             else { toast('最多选择 8 句，请先取消一句', 'warning'); return; }
@@ -3858,7 +3928,10 @@ const playerEnhance = (() => {
             if (localLrc) {
                 const data = await api.getLocalLyricsText(localLrc);
                 if (version !== play.stageVersion) return;
-                if (isOkStatus(data.status) && data.lyrics) { lines = lrcToStageLines(data.lyrics); note = '本地歌词 · 按节奏逐字点亮'; }
+                if (isOkStatus(data.status)) {
+                    if (Array.isArray(data.krc_lines) && data.krc_lines.length) { lines = krcToStageLines(data.krc_lines); note = '本地逐字歌词 · eLRC'; }
+                    else if (data.lyrics) { lines = lrcToStageLines(data.lyrics); note = '本地歌词 · 按节奏逐字点亮'; }
+                }
             }
             if ((!lines || !lines.length) && hash) {
                 const data = await api.getOnlineLyrics(hash);
@@ -3974,7 +4047,7 @@ const playerEnhance = (() => {
             + '<div class="stage-foot"><span id="stageHint">逐字歌词来自酷狗官方 KRC；本地歌词按节奏估算</span></div>';
         $('player').insertAdjacentElement('afterend', stage);
         $('stageClose').onclick = () => toggleStage(false);
-        $('stageReaderBtn').onclick = () => { if (listening.song) showSongLyrics(listening.song); };
+        $('stageReaderBtn').onclick = () => { if (listening.song) showSongLyrics(listening.song, { selectMode: true }); };
         $('stageLyrics').onclick = event => {
             const line = event.target.closest('.stage-line');
             if (!line || !listening.audio.src) return;
@@ -4102,6 +4175,9 @@ function init() {
     renderRecent();
     $("embedLyricsCheck").checked = localStorage.getItem("kugou_embed_lyrics_default") !== "0";
     $("embedSplitLyricsCheck").checked = localStorage.getItem("kugou_embed_split_lyrics_default") !== "0";
+    const defaultElrc = localStorage.getItem("kugou_elrc_lyrics_default") !== "0";
+    if ($("elrcLyricsCheck")) $("elrcLyricsCheck").checked = defaultElrc;
+    if ($("batchElrcCheck")) $("batchElrcCheck").checked = defaultElrc;
     renderSearch();
     renderLyricsAssets();
     renderTasks();
