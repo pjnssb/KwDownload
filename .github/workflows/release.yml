@@ -39,9 +39,9 @@ jobs:
           assert m_ver, "Cargo.toml version not found"
           backend_ver = "v" + m_ver.group(1).lstrip("v")
 
-          main_rs = open("src/main.rs", encoding="utf-8").read()
-          m_min_fe = re.search(r'MIN_FRONTEND_VERSION\s*:\s*&str\s*=\s*"([^"]+)"', main_rs)
-          assert m_min_fe, "MIN_FRONTEND_VERSION not found in src/main.rs"
+          constants_rs = open("src/constants.rs", encoding="utf-8").read()
+          m_min_fe = re.search(r'MIN_FRONTEND_VERSION\s*:\s*&str\s*=\s*"([^"]+)"', constants_rs)
+          assert m_min_fe, "MIN_FRONTEND_VERSION not found in src/constants.rs"
           min_fe = m_min_fe.group(1)
 
           fe_manifest = json.load(open("static/version.json", encoding="utf-8"))

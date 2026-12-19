@@ -19,7 +19,7 @@ jobs:
 
       - name: Verify zero compile-time frontend embedding in backend
         run: |
-          if grep -nE 'include_(str|bytes)!\s*\([^)]*static/' src/main.rs; then
+          if grep -rnE --include='*.rs' 'include_(str|bytes)!\s*\([^)]*static/' src; then
             echo "ERROR: Backend must not embed static/ assets at compile time!"
             exit 1
           fi

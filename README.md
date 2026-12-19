@@ -17,7 +17,7 @@
 
 ### 1. 彻底的前后端解耦
 
-- **后端（`src/main.rs`）**：仅提供 `/api/*` 纯 JSON/流式接口（完整支持 CORS 与 `X-Frontend-Version` 头），编译期**不再**通过 `include_str!` 内嵌任何前端文件。本地部署时仅将 `static/` 目录挂载为 `ServeDir` 静态文件服务，前端随时热替换无需重启后端。
+- **后端（`src/`，入口 `src/main.rs`）**：仅提供 `/api/*` 纯 JSON/流式接口（完整支持 CORS 与 `X-Frontend-Version` 头），编译期**不再**通过 `include_str!` 内嵌任何前端文件。本地部署时仅将 `static/` 目录挂载为 `ServeDir` 静态文件服务，前端随时热替换无需重启后端。
 - **前端（`static/`）**：100% 纯静态 HTML/CSS/JS/WOFF2 资源，所有静态路径均使用相对路径（`./`），并支持通过「独立后端 API 地址」（`localStorage.kw_api_base` 或 `window.KW_API_BASE`）指向任意远端后端，可直接独立部署到 Nginx、Caddy 或 Cloudflare Pages。
 - **纯 API 无头模式**：如前端已独立托管，启动后端时可传入 `--no-auto-frontend` 跳过本地前端拉取，或通过环境变量 `KW_STATIC_DIR` 指定自定义静态目录。
 
@@ -27,8 +27,8 @@
 
 | 声明位置 | 字段名 | 含义 |
 | :--- | :--- | :--- |
-| 后端 `Cargo.toml` (`version`) → `src/main.rs` | `BACKEND_VERSION` | 当前后端版本号（自动拼接为 `vX.Y.Z`） |
-| 后端 `src/main.rs` | `MIN_FRONTEND_VERSION` | 当前后端支持的**最低**前端版本 |
+| 后端 `Cargo.toml` (`version`) → `src/constants.rs` | `BACKEND_VERSION` | 当前后端版本号（自动拼接为 `vX.Y.Z`） |
+| 后端 `src/constants.rs` | `MIN_FRONTEND_VERSION` | 当前后端支持的**最低**前端版本 |
 | 前端 `static/version.json` | `frontend_version` | 当前前端版本号 |
 | 前端 `static/version.json` | `min_backend_version` | 当前前端支持的**最低**后端版本 |
 
@@ -102,7 +102,21 @@ cargo run --release -- config
 ```text
 KwDownload/
 ├─ Cargo.toml / Cargo.lock          Rust 后端工程（version 即 BACKEND_VERSION）
-├─ src/main.rs                      纯 API 后端源码 + 启动自检 + 双向热更新引擎
+├─ src/                             纯 API 后端源码（按职责拆分的多个模块）
+│  ├─ main.rs                       程序入口与模块声明
+│  ├─ prelude.rs                    第三方 crate 的公共依赖导入
+│  ├─ constants.rs                  版本声明、酷狗协议常量与密钥
+│  ├─ model.rs                      路径、配置、下载任务与 AppState
+│  ├─ crypto.rs / gateway.rs        签名/加解密工具与网关链接解析
+│  ├─ krc.rs / naming.rs / tags.rs  KRC 歌词转换、歌名规范化、标签内嵌
+│  ├─ config.rs / client.rs         配置读写与酷狗接口请求
+│  ├─ download.rs                   下载执行引擎（含 MKV 双轨拆分）
+│  ├─ version.rs                    流式版本比较
+│  ├─ update/                       版本自检、安全解压、自替换重启与热更新 API
+│  ├─ api/ auth/                    配置、音乐、登录、设备、VIP 等 API 处理器
+│  ├─ playlist.rs / library.rs / media.rs / pages.rs
+│  ├─ server.rs / cli.rs            路由装配与命令行分发
+│  └─ tests.rs                      单元测试
 ├─ static/                          100% 纯静态前端（可独立部署或热替换）
 │  ├─ version.json                  前端版本与最低后端版本声明
 │  ├─ version-guard.js              运行时双向 SemVer 校验与检查更新弹窗模块
