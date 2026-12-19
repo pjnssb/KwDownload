@@ -14,7 +14,7 @@ use crate::update::release::{
     should_update_frontend_for_backend,
 };
 use crate::update::restart::{find_extracted_binary, schedule_self_replace_and_restart};
-use crate::version::compare_semver_str;
+use crate::version::is_newer_version;
 use serde_json::{json, Value};
 pub async fn handle_version(State(state): State<AppState>) -> Json<Value> {
     let manifest = read_local_frontend_manifest(&state.paths.static_dir);
@@ -49,15 +49,9 @@ pub async fn handle_update_check(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| local_manifest.as_ref().map(|m| m.frontend_version.clone()));
 
-    let has_backend_update = matches!(
-        compare_semver_str(BACKEND_VERSION, &meta.backend_version),
-        Some(Ordering::Less)
-    );
+    let has_backend_update = is_newer_version(BACKEND_VERSION, &meta.backend_version);
     let has_frontend_update = match &current_frontend {
-        Some(cur_fe) => matches!(
-            compare_semver_str(cur_fe, &meta.frontend_version),
-            Some(Ordering::Less)
-        ),
+        Some(cur_fe) => is_newer_version(cur_fe, &meta.frontend_version),
         None => true,
     };
     let frontend_required_for_latest = should_update_frontend_for_backend(

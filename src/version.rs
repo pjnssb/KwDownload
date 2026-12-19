@@ -69,6 +69,13 @@ pub fn compare_semver_str(a: &str, b: &str) -> Option<Ordering> {
     Some(SemVer::parse(a)?.cmp(&SemVer::parse(b)?))
 }
 
+/// 更新提示判定：仅当目标版本严格高于本地版本时才提示更新。
+/// 重新发布同一版本号（同版本重建）不会打扰已在该版本上的用户，
+/// 但 1.0.0 用户仍会看到 1.0.1 等更高的重建版本。
+pub fn is_newer_version(local: &str, target: &str) -> bool {
+    matches!(compare_semver_str(local, target), Some(Ordering::Less))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrontendManifest {
     pub frontend_version: String,

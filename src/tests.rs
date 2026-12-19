@@ -448,6 +448,17 @@ mod tests {
     }
 
     #[test]
+    fn test_is_newer_version_for_rereleased_same_version() {
+        // 同版本重建（如 v1.2.0 二次发布）不应提示更新
+        assert!(!is_newer_version("v1.2.0", "v1.2.0"));
+        // 旧版本用户应看到重建后的更高版本
+        assert!(is_newer_version("v1.0.0", "v1.2.0"));
+        assert!(is_newer_version("v1.2.0", "v1.2.1"));
+        // 本地更新（预发布 -> 正式）不降级
+        assert!(!is_newer_version("v1.3.0", "v1.2.0"));
+    }
+
+    #[test]
     fn test_sha256_and_atomic_frontend_zip_replacement() {
         let mut buf = Cursor::new(Vec::new());
         {

@@ -52,6 +52,16 @@ jobs:
           input_tag = os.environ.get("INPUT_TAG", "").strip()
           tag = input_tag if input_tag else (ref_name if ref_name.startswith("v") else backend_ver)
 
+          # 同版本重建保护：tag 必须 >= 两个组件的当前版本，
+          # 防止低于现有前端版本的 tag 被发布后又被“最新 Release”逻辑选中而触发误降级。
+          def semver(v):
+              v = v.lstrip("vV")
+              return tuple(int(x) for x in v.split("-")[0].split(".")[:3])
+
+          asserted_tag = semver(tag)
+          assert asserted_tag >= semver(backend_ver), f"tag {tag} < backend_version {backend_ver}"
+          assert asserted_tag >= semver(fe_ver), f"tag {tag} < frontend_version {fe_ver}"
+
           meta = {
               "tag": tag,
               "backend_version": backend_ver,
