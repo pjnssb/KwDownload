@@ -1,20 +1,29 @@
 //! 本地歌词缓存与本地音频资产扫描 API。
 
-use crate::prelude::*;
-use serde_json::{json, Value};
-use crate::model::{AppPaths, AppConfig, AppState};
-use crate::krc::{convert_krc_to_lrc, parse_krc_lines, convert_krc_to_elrc, parse_elrc_lines};
-use crate::tags::has_embedded_lyrics;
-use crate::config::{load_kugou_config, save_kugou_config};
 use crate::client::get_kugou_krc;
+use crate::config::{load_kugou_config, save_kugou_config};
+use crate::krc::{convert_krc_to_elrc, convert_krc_to_lrc, parse_elrc_lines, parse_krc_lines};
+use crate::model::{AppConfig, AppPaths, AppState};
+use crate::prelude::*;
+use crate::tags::has_embedded_lyrics;
+use serde_json::{json, Value};
 // ============================================================================
 // 路径与本地歌词/文件管理
 // ============================================================================
 
 pub async fn handle_check_paths(State(state): State<AppState>) -> Json<Value> {
     let cfg = load_kugou_config(&state.paths);
-    let download_dir = cfg.download_dir.unwrap_or_else(|| state.paths.downloads_dir.to_string_lossy().to_string());
-    let split_download_dir = cfg.split_download_dir.unwrap_or_else(|| state.paths.downloads_dir.join("伴奏分离").to_string_lossy().to_string());
+    let download_dir = cfg
+        .download_dir
+        .unwrap_or_else(|| state.paths.downloads_dir.to_string_lossy().to_string());
+    let split_download_dir = cfg.split_download_dir.unwrap_or_else(|| {
+        state
+            .paths
+            .downloads_dir
+            .join("伴奏分离")
+            .to_string_lossy()
+            .to_string()
+    });
 
     Json(json!({
         "status": "success",
@@ -70,8 +79,16 @@ pub fn save_lyrics_cache_map(paths: &AppPaths, cache: &HashMap<String, Value>) {
 }
 
 pub fn resolve_local_asset_path(paths: &AppPaths, config: &AppConfig, p: &str) -> PathBuf {
-    let download_dir = config.download_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| paths.downloads_dir.clone());
-    let split_dir = config.split_download_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| paths.downloads_dir.join("伴奏分离"));
+    let download_dir = config
+        .download_dir
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.downloads_dir.clone());
+    let split_dir = config
+        .split_download_dir
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.downloads_dir.join("伴奏分离"));
 
     if let Some(stripped) = p.strip_prefix("normal:") {
         download_dir.join(stripped.replace('/', "\\"))
@@ -91,12 +108,29 @@ pub fn resolve_local_asset_path(paths: &AppPaths, config: &AppConfig, p: &str) -
     }
 }
 
-pub fn check_file_embedded_lyrics(audio_path: &Path, rel_key: &str, cache: &mut HashMap<String, Value>) -> bool {
-    let Ok(meta) = audio_path.metadata() else { return false };
-    let Ok(mtime) = meta.modified() else { return false };
-    let mtime_secs = mtime.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+pub fn check_file_embedded_lyrics(
+    audio_path: &Path,
+    rel_key: &str,
+    cache: &mut HashMap<String, Value>,
+) -> bool {
+    let Ok(meta) = audio_path.metadata() else {
+        return false;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return false;
+    };
+    let mtime_secs = mtime
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64();
 
-    for key in &[rel_key, audio_path.file_name().and_then(|f| f.to_str()).unwrap_or("")] {
+    for key in &[
+        rel_key,
+        audio_path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or(""),
+    ] {
         if !key.is_empty() {
             if let Some(item) = cache.get(*key) {
                 if let Some(cached_mtime) = item.get("mtime").and_then(|m| m.as_f64()) {
@@ -112,10 +146,13 @@ pub fn check_file_embedded_lyrics(audio_path: &Path, rel_key: &str, cache: &mut 
 
     let embedded = has_embedded_lyrics(audio_path);
 
-    cache.insert(rel_key.to_string(), json!({
-        "mtime": mtime_secs,
-        "has_embedded": embedded
-    }));
+    cache.insert(
+        rel_key.to_string(),
+        json!({
+            "mtime": mtime_secs,
+            "has_embedded": embedded
+        }),
+    );
 
     embedded
 }
@@ -124,19 +161,27 @@ pub async fn handle_local_lyrics_assets(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Json<Value> {
-    let scope = query.get("scope").cloned().unwrap_or_else(|| "all".to_string());
+    let scope = query
+        .get("scope")
+        .cloned()
+        .unwrap_or_else(|| "all".to_string());
     let cfg = load_kugou_config(&state.paths);
-    let download_dir = cfg.download_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| state.paths.downloads_dir.clone());
-    let split_dir = cfg.split_download_dir.as_ref().map(PathBuf::from).unwrap_or_else(|| state.paths.downloads_dir.join("伴奏分离"));
+    let download_dir = cfg
+        .download_dir
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.paths.downloads_dir.clone());
+    let split_dir = cfg
+        .split_download_dir
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.paths.downloads_dir.join("伴奏分离"));
 
     let mut cache = load_lyrics_cache_map(&state.paths);
     let mut assets = Vec::new();
     let mut split_groups: HashMap<String, Value> = HashMap::new();
 
-    let scan_targets = [
-        (download_dir.clone(), false),
-        (split_dir.clone(), true),
-    ];
+    let scan_targets = [(download_dir.clone(), false), (split_dir.clone(), true)];
 
     for (root_dir, is_split_root) in &scan_targets {
         if !root_dir.is_dir() {
@@ -157,7 +202,9 @@ pub async fn handle_local_lyrics_assets(
         }
 
         walk_dir(root_dir, &mut |file_path| {
-            let Some(ext) = file_path.extension().and_then(|s| s.to_str()) else { return };
+            let Some(ext) = file_path.extension().and_then(|s| s.to_str()) else {
+                return;
+            };
             let ext_lower = ext.to_lowercase();
             if !["mp3", "flac", "m4a", "wav", "mp4"].contains(&ext_lower.as_str()) {
                 return;
@@ -172,14 +219,22 @@ pub async fn handle_local_lyrics_assets(
             let lrc_path = file_path.with_extension("lrc");
             let has_lrc = lrc_path.exists();
             let lrc_path_prefixed = if has_lrc {
-                let rel_lrc = lrc_path.strip_prefix(root_dir).unwrap_or(&lrc_path).to_string_lossy().replace('\\', "/");
+                let rel_lrc = lrc_path
+                    .strip_prefix(root_dir)
+                    .unwrap_or(&lrc_path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 format!("{}{}", prefix, rel_lrc)
             } else {
                 String::new()
             };
 
-            let file_stem = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("未知");
-            let has_embedded = check_file_embedded_lyrics(file_path, &audio_path_prefixed, &mut cache);
+            let file_stem = file_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("未知");
+            let has_embedded =
+                check_file_embedded_lyrics(file_path, &audio_path_prefixed, &mut cache);
 
             let is_supported = ["mp3", "flac", "m4a"].contains(&ext_lower.as_str());
             let item = json!({
@@ -195,11 +250,18 @@ pub async fn handle_local_lyrics_assets(
 
             if in_split {
                 let group_name = if *is_split_root {
-                    rel_path.components().next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_else(|| "伴奏分离".to_string())
+                    rel_path
+                        .components()
+                        .next()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                        .unwrap_or_else(|| "伴奏分离".to_string())
                 } else {
                     let mut comps = rel_path.components();
                     comps.next();
-                    comps.next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_else(|| "伴奏分离".to_string())
+                    comps
+                        .next()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                        .unwrap_or_else(|| "伴奏分离".to_string())
                 };
 
                 let entry = split_groups.entry(group_name.clone()).or_insert_with(|| {
@@ -214,10 +276,17 @@ pub async fn handle_local_lyrics_assets(
                     })
                 });
 
-                if let Some(paths_arr) = entry.get_mut("audio_paths").and_then(|a| a.as_array_mut()) {
+                if let Some(paths_arr) = entry.get_mut("audio_paths").and_then(|a| a.as_array_mut())
+                {
                     paths_arr.push(json!(audio_path_prefixed));
                 }
-                if has_lrc && entry.get("lrc_path").and_then(|s| s.as_str()).unwrap_or("").is_empty() {
+                if has_lrc
+                    && entry
+                        .get("lrc_path")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .is_empty()
+                {
                     entry["lrc_path"] = json!(lrc_path_prefixed);
                     entry["has_lrc"] = json!(true);
                 }

@@ -1,11 +1,15 @@
 //! GitHub Releases 查询、资源选择、前端安装与启动自检。
 
-use crate::prelude::*;
 use crate::constants::{BACKEND_VERSION, MIN_FRONTEND_VERSION};
 use crate::model::AppState;
-use crate::version::{SemVer, compare_semver_str, ReleaseVersionMeta};
-use crate::update::archive::{GithubReleaseAsset, GithubRelease, github_repo, github_api_base, current_platform_arch, expected_backend_asset_name, expected_frontend_asset_name, read_local_frontend_manifest, is_frontend_present, sha256_hex, parse_sha256sums, atomic_replace_frontend_dir};
+use crate::prelude::*;
+use crate::update::archive::{
+    atomic_replace_frontend_dir, current_platform_arch, expected_backend_asset_name,
+    expected_frontend_asset_name, github_api_base, github_repo, is_frontend_present,
+    parse_sha256sums, read_local_frontend_manifest, sha256_hex, GithubRelease, GithubReleaseAsset,
+};
 use crate::update::restart::cleanup_update_artifacts;
+use crate::version::{compare_semver_str, ReleaseVersionMeta, SemVer};
 pub async fn github_get_json(client: &reqwest::Client, url: &str) -> Result<Value, String> {
     let mut req = client
         .get(url)
@@ -79,7 +83,9 @@ pub async fn fetch_github_release_by_tag(
         .map_err(|e| format!("解析 Release {} 失败: {}", tag, e))
 }
 
-pub async fn fetch_github_latest_release(client: &reqwest::Client) -> Result<GithubRelease, String> {
+pub async fn fetch_github_latest_release(
+    client: &reqwest::Client,
+) -> Result<GithubRelease, String> {
     let url = format!(
         "{}/repos/{}/releases/latest",
         github_api_base(),
@@ -96,9 +102,7 @@ pub async fn fetch_github_latest_release(client: &reqwest::Client) -> Result<Git
         .into_iter()
         .filter(|r| !r.draft && !r.prerelease)
         .collect();
-    releases.sort_by(|a, b| {
-        SemVer::parse(&b.tag_name).cmp(&SemVer::parse(&a.tag_name))
-    });
+    releases.sort_by(|a, b| SemVer::parse(&b.tag_name).cmp(&SemVer::parse(&a.tag_name)));
     releases
         .into_iter()
         .next()
@@ -160,32 +164,24 @@ pub async fn fetch_release_checksums(
 
 pub fn find_frontend_asset(release: &GithubRelease) -> Option<&GithubReleaseAsset> {
     let exact = expected_frontend_asset_name(&release.tag_name);
-    release
-        .assets
-        .iter()
-        .find(|a| a.name == exact)
-        .or_else(|| {
-            release
-                .assets
-                .iter()
-                .find(|a| a.name.starts_with("frontend-") && a.name.ends_with(".zip"))
-        })
+    release.assets.iter().find(|a| a.name == exact).or_else(|| {
+        release
+            .assets
+            .iter()
+            .find(|a| a.name.starts_with("frontend-") && a.name.ends_with(".zip"))
+    })
 }
 
 pub fn find_backend_asset(release: &GithubRelease) -> Option<&GithubReleaseAsset> {
     let exact = expected_backend_asset_name(&release.tag_name);
     let (os, arch) = current_platform_arch();
     let suffix_pattern = format!("-{}-{}.", os, arch);
-    release
-        .assets
-        .iter()
-        .find(|a| a.name == exact)
-        .or_else(|| {
-            release
-                .assets
-                .iter()
-                .find(|a| a.name.starts_with("backend-") && a.name.contains(&suffix_pattern))
-        })
+    release.assets.iter().find(|a| a.name == exact).or_else(|| {
+        release
+            .assets
+            .iter()
+            .find(|a| a.name.starts_with("backend-") && a.name.contains(&suffix_pattern))
+    })
 }
 
 /// 查找最适合当前后端的前端 Release：
@@ -315,12 +311,18 @@ pub async fn ensure_frontend_assets(state: &AppState, allow_auto_download: bool)
                     );
                 }
                 Err(e) => {
-                    eprintln!("[前端自检] 自动安装前端失败（服务仍将以纯 API 模式运行）: {}", e);
+                    eprintln!(
+                        "[前端自检] 自动安装前端失败（服务仍将以纯 API 模式运行）: {}",
+                        e
+                    );
                 }
             }
         }
         Err(e) => {
-            eprintln!("[前端自检] 未能从 GitHub 获取前端包（服务仍将以纯 API 模式运行）: {}", e);
+            eprintln!(
+                "[前端自检] 未能从 GitHub 获取前端包（服务仍将以纯 API 模式运行）: {}",
+                e
+            );
         }
     }
 }
@@ -338,5 +340,8 @@ pub fn should_update_frontend_for_backend(
     let Some(local) = local_frontend.filter(|s| !s.trim().is_empty()) else {
         return true;
     };
-    matches!(compare_semver_str(local, new_min_frontend), Some(Ordering::Less))
+    matches!(
+        compare_semver_str(local, new_min_frontend),
+        Some(Ordering::Less)
+    )
 }

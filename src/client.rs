@@ -1,11 +1,13 @@
 //! 酷狗网络请求封装：搜索、播放直链、歌词获取。
 
+use crate::constants::{APPID, CLIENTVER, PAGE_ID, PID, PPAGE_ID, USER_AGENT};
+use crate::crypto::{
+    calculate_mid, current_timestamp, sign_android_params, sign_key, sign_web_params,
+};
+use crate::krc::{convert_krc_to_lrc, decode_krc};
+use crate::model::KuGouBaseParams;
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::constants::{APPID, CLIENTVER, USER_AGENT, PAGE_ID, PPAGE_ID, PID};
-use crate::model::KuGouBaseParams;
-use crate::crypto::{current_timestamp, calculate_mid, sign_android_params, sign_web_params, sign_key};
-use crate::krc::{decode_krc, convert_krc_to_lrc};
 // ============================================================================
 // 酷狗网络请求封装
 // ============================================================================
@@ -24,7 +26,10 @@ pub async fn kugou_request(
 ) -> Result<Value, String> {
     let clienttime = current_timestamp();
     let dfid = base_params.dfid.clone().unwrap_or_else(|| "-".to_string());
-    let mid = base_params.mid.clone().unwrap_or_else(|| calculate_mid("default-guid"));
+    let mid = base_params
+        .mid
+        .clone()
+        .unwrap_or_else(|| calculate_mid("default-guid"));
     let userid = match &base_params.userid {
         Some(Value::Number(n)) => n.to_string(),
         Some(Value::String(s)) => s.clone(),
@@ -36,8 +41,12 @@ pub async fn kugou_request(
     params.entry("mid".to_string()).or_insert(json!(mid));
     params.entry("uuid".to_string()).or_insert(json!("-"));
     params.entry("appid".to_string()).or_insert(json!(APPID));
-    params.entry("clientver".to_string()).or_insert(json!(CLIENTVER));
-    params.entry("clienttime".to_string()).or_insert(json!(clienttime));
+    params
+        .entry("clientver".to_string())
+        .or_insert(json!(CLIENTVER));
+    params
+        .entry("clienttime".to_string())
+        .or_insert(json!(clienttime));
     if !token.is_empty() {
         params.entry("token".to_string()).or_insert(json!(token));
     }
@@ -70,7 +79,8 @@ pub async fn kugou_request(
     let full_url = format!("{}{}", base_url, path);
     let mut req = client.request(method, &full_url);
 
-    req = req.header("User-Agent", USER_AGENT)
+    req = req
+        .header("User-Agent", USER_AGENT)
         .header("dfid", &dfid)
         .header("clienttime", clienttime.to_string())
         .header("mid", &mid)
@@ -104,8 +114,14 @@ pub async fn kugou_request(
         req = req.json(&b);
     }
 
-    let resp = req.send().await.map_err(|e| format!("网络请求失败: {}", e))?;
-    let json_val = resp.json::<Value>().await.map_err(|e| format!("解析 JSON 失败: {}", e))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("网络请求失败: {}", e))?;
+    let json_val = resp
+        .json::<Value>()
+        .await
+        .map_err(|e| format!("解析 JSON 失败: {}", e))?;
     Ok(json_val)
 }
 

@@ -1,18 +1,19 @@
 //! KRC 歌词解密与 LRC / eLRC 逐字歌词转换。
 
+use crate::constants::KRC_ENCRYPT_KEY;
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::constants::KRC_ENCRYPT_KEY;
 // ============================================================================
 // KRC 歌词解密与 LRC 转换
 // ============================================================================
 
 pub fn decode_krc(input: &str) -> Option<String> {
-    let raw_bytes = if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(input.trim()) {
-        decoded
-    } else {
-        input.as_bytes().to_vec()
-    };
+    let raw_bytes =
+        if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(input.trim()) {
+            decoded
+        } else {
+            input.as_bytes().to_vec()
+        };
 
     if raw_bytes.len() < 4 {
         return None;

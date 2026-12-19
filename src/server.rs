@@ -1,7 +1,7 @@
 //! HTTP 服务装配：CORS、路由表与静态目录托管。
 
-use crate::prelude::*;
 use crate::constants::{BACKEND_VERSION, MIN_FRONTEND_VERSION};
+use crate::prelude::*;
 use axum::{
     http::{HeaderName, Method},
     routing::{get, post},
@@ -42,32 +42,84 @@ pub async fn run_server(
     // 编译期不内嵌任何前端源码，前端可独立部署到 Nginx/CDN 或独立热替换 static/。
     let app = Router::new()
         .route("/api/version", get(crate::update::handlers::handle_version))
-        .route("/api/update/check", get(crate::update::handlers::handle_update_check))
-        .route("/api/update/frontend", post(crate::update::handlers::handle_update_frontend))
-        .route("/api/update/backend", post(crate::update::handlers::handle_update_backend))
-        .route("/api/update/apply", post(crate::update::handlers::handle_update_apply))
-        .route("/api/config", get(crate::api::config::handle_get_config).post(crate::api::config::handle_save_gateway_config))
-        .route("/api/config/save", post(crate::api::config::handle_save_gateway_config))
-        .route("/api/auth/status", get(crate::api::config::handle_auth_status))
-        .route("/api/auth/register-device", post(crate::auth::device::handle_register_device))
-        .route("/api/auth/refresh-token", post(crate::auth::device::handle_refresh_token))
+        .route(
+            "/api/update/check",
+            get(crate::update::handlers::handle_update_check),
+        )
+        .route(
+            "/api/update/frontend",
+            post(crate::update::handlers::handle_update_frontend),
+        )
+        .route(
+            "/api/update/backend",
+            post(crate::update::handlers::handle_update_backend),
+        )
+        .route(
+            "/api/update/apply",
+            post(crate::update::handlers::handle_update_apply),
+        )
+        .route(
+            "/api/config",
+            get(crate::api::config::handle_get_config)
+                .post(crate::api::config::handle_save_gateway_config),
+        )
+        .route(
+            "/api/config/save",
+            post(crate::api::config::handle_save_gateway_config),
+        )
+        .route(
+            "/api/auth/status",
+            get(crate::api::config::handle_auth_status),
+        )
+        .route(
+            "/api/auth/register-device",
+            post(crate::auth::device::handle_register_device),
+        )
+        .route(
+            "/api/auth/refresh-token",
+            post(crate::auth::device::handle_refresh_token),
+        )
         .route("/api/claim_vip", post(crate::auth::vip::handle_claim_vip))
-        .route("/api/login/qr_start", post(crate::auth::login::handle_qr_start))
-        .route("/api/login/qr_check", post(crate::auth::login::handle_qr_check))
+        .route(
+            "/api/login/qr_start",
+            post(crate::auth::login::handle_qr_start),
+        )
+        .route(
+            "/api/login/qr_check",
+            post(crate::auth::login::handle_qr_check),
+        )
         .route("/api/search", get(crate::api::music::handle_search))
-        .route("/api/download", post(crate::api::music::handle_kugou_download))
-        .route("/api/download/status", get(crate::api::music::handle_download_status))
+        .route(
+            "/api/download",
+            post(crate::api::music::handle_kugou_download),
+        )
+        .route(
+            "/api/download/status",
+            get(crate::api::music::handle_download_status),
+        )
         .route("/api/playlist", get(crate::playlist::handle_user_playlist))
-        .route("/api/playlist/tracks", get(crate::playlist::handle_playlist_tracks))
-        .route("/api/forge_link", post(crate::api::config::handle_forge_link))
+        .route(
+            "/api/playlist/tracks",
+            get(crate::playlist::handle_playlist_tracks),
+        )
+        .route(
+            "/api/forge_link",
+            post(crate::api::config::handle_forge_link),
+        )
         .route("/api/lyrics/get", get(crate::library::handle_lyrics_get))
         .route("/api/check_paths", get(crate::library::handle_check_paths))
         .route("/api/select_dir", get(crate::media::handle_select_dir))
-        .route("/api/paths/config", post(crate::library::handle_save_paths_config))
+        .route(
+            "/api/paths/config",
+            post(crate::library::handle_save_paths_config),
+        )
         .route("/api/move_assets", post(crate::media::handle_move_assets))
         .route("/api/check_local", get(crate::media::handle_check_local))
         .route("/api/play_local", get(crate::media::handle_play_local))
-        .route("/api/local_lyrics_assets", get(crate::library::handle_local_lyrics_assets))
+        .route(
+            "/api/local_lyrics_assets",
+            get(crate::library::handle_local_lyrics_assets),
+        )
         .route("/api/embed_lyrics", post(crate::media::handle_embed_lyrics))
         .route("/api/cover_proxy", get(crate::media::handle_cover_proxy))
         .route("/api/shutdown", post(crate::media::handle_shutdown))

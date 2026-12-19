@@ -1,12 +1,19 @@
 //! 设备注册与 Token 刷新。
 
+use crate::client::kugou_request;
+use crate::config::{ensure_device_identity, load_kugou_config, save_kugou_config};
+use crate::constants::{
+    APPID, CLIENTVER, DEFAULT_DEVICE_MAC, LITE_LOGIN_AES_IV, LITE_LOGIN_AES_KEY, LITE_T1_AES_IV,
+    LITE_T1_AES_KEY, LITE_T2_AES_IV, LITE_T2_AES_KEY, LITE_T2_DEVICE_SALT, USER_AGENT,
+};
+use crate::crypto::{
+    calculate_mid, crypto_aes_decrypt, crypto_aes_encrypt, crypto_aes_encrypt_with_key_iv,
+    crypto_rsa_encrypt, current_timestamp, playlist_aes_decrypt, playlist_aes_encrypt,
+    rsa_encrypt_pkcs1, sign_android_params,
+};
+use crate::model::{AppState, KuGouBaseParams};
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::constants::{APPID, CLIENTVER, USER_AGENT, DEFAULT_DEVICE_MAC, LITE_LOGIN_AES_KEY, LITE_LOGIN_AES_IV, LITE_T2_AES_KEY, LITE_T2_AES_IV, LITE_T1_AES_KEY, LITE_T1_AES_IV, LITE_T2_DEVICE_SALT};
-use crate::model::{KuGouBaseParams, AppState};
-use crate::crypto::{current_timestamp, calculate_mid, sign_android_params, crypto_aes_encrypt_with_key_iv, crypto_aes_encrypt, crypto_aes_decrypt, playlist_aes_encrypt, playlist_aes_decrypt, rsa_encrypt_pkcs1, crypto_rsa_encrypt};
-use crate::config::{ensure_device_identity, load_kugou_config, save_kugou_config};
-use crate::client::kugou_request;
 pub async fn register_kugou_device(
     client: &reqwest::Client,
     base_params: &KuGouBaseParams,
@@ -75,16 +82,31 @@ pub async fn register_kugou_device(
 
     let clienttime = current_timestamp();
     let dfid = base_params.dfid.clone().unwrap_or_else(|| "-".to_string());
-    let mid = base_params.mid.clone().unwrap_or_else(|| calculate_mid(guid));
+    let mid = base_params
+        .mid
+        .clone()
+        .unwrap_or_else(|| calculate_mid(guid));
 
-    query_params.entry("dfid".to_string()).or_insert(json!(dfid));
+    query_params
+        .entry("dfid".to_string())
+        .or_insert(json!(dfid));
     query_params.entry("mid".to_string()).or_insert(json!(mid));
     query_params.entry("uuid".to_string()).or_insert(json!("-"));
-    query_params.entry("appid".to_string()).or_insert(json!(APPID));
-    query_params.entry("clientver".to_string()).or_insert(json!(CLIENTVER));
-    query_params.entry("clienttime".to_string()).or_insert(json!(clienttime));
-    query_params.entry("token".to_string()).or_insert(json!(token));
-    query_params.entry("userid".to_string()).or_insert(json!(userid));
+    query_params
+        .entry("appid".to_string())
+        .or_insert(json!(APPID));
+    query_params
+        .entry("clientver".to_string())
+        .or_insert(json!(CLIENTVER));
+    query_params
+        .entry("clienttime".to_string())
+        .or_insert(json!(clienttime));
+    query_params
+        .entry("token".to_string())
+        .or_insert(json!(token));
+    query_params
+        .entry("userid".to_string())
+        .or_insert(json!(userid));
 
     let signature = sign_android_params(&query_params, data_str);
     query_params.insert("signature".to_string(), json!(signature));
@@ -104,8 +126,14 @@ pub async fn register_kugou_device(
         .query(&query_params)
         .body(data_str.to_string());
 
-    let resp = req.send().await.map_err(|e| format!("设备注册网络请求失败: {}", e))?;
-    let resp_bytes = resp.bytes().await.map_err(|e| format!("读取响应内容失败: {}", e))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("设备注册网络请求失败: {}", e))?;
+    let resp_bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取响应内容失败: {}", e))?;
 
     let body = if let Ok(b64_str) = String::from_utf8(resp_bytes.to_vec()) {
         if let Ok(decrypted) = playlist_aes_decrypt(&b64_str, temp_key) {
@@ -123,7 +151,8 @@ pub async fn register_kugou_device(
 
     let status = body.get("status").and_then(|s| s.as_i64()).unwrap_or(0);
     if status != 1 {
-        let msg = body.get("error_msg")
+        let msg = body
+            .get("error_msg")
             .or_else(|| body.get("msg"))
             .or_else(|| body.get("message"))
             .and_then(|v| v.as_str())
@@ -131,7 +160,8 @@ pub async fn register_kugou_device(
         return Err(msg.to_string());
     }
 
-    let dfid_val = body.get("data")
+    let dfid_val = body
+        .get("data")
         .and_then(|d| d.get("dfid"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
@@ -158,7 +188,11 @@ pub async fn refresh_kugou_token(
 ) -> Result<TokenRefreshResult, String> {
     let guid = base_params.guid.as_deref().unwrap_or("").trim();
     let dev = base_params.dev.as_deref().unwrap_or("").trim();
-    let mac = base_params.mac.as_deref().unwrap_or(DEFAULT_DEVICE_MAC).trim();
+    let mac = base_params
+        .mac
+        .as_deref()
+        .unwrap_or(DEFAULT_DEVICE_MAC)
+        .trim();
     let mid = base_params.mid.as_deref().unwrap_or("").trim();
     let dfid = base_params.dfid.as_deref().unwrap_or("-").trim();
     let token = base_params.token.as_deref().unwrap_or("").trim();
@@ -199,7 +233,10 @@ pub async fn refresh_kugou_token(
         "key": enc_params_key
     }))?;
 
-    let t2_text = format!("{}|{}|{}|{}|{}", guid, LITE_T2_DEVICE_SALT, mac, dev, now_ms);
+    let t2_text = format!(
+        "{}|{}|{}|{}|{}",
+        guid, LITE_T2_DEVICE_SALT, mac, dev, now_ms
+    );
     let t2 = crypto_aes_encrypt_with_key_iv(&t2_text, LITE_T2_AES_KEY, LITE_T2_AES_IV)?;
 
     let t1_raw = base_params.t1.as_deref().unwrap_or("");
@@ -250,12 +287,19 @@ pub async fn refresh_kugou_token(
         .query(&query_params)
         .json(&payload);
 
-    let resp = req.send().await.map_err(|e| format!("Token 刷新网络请求失败: {}", e))?;
-    let body = resp.json::<Value>().await.map_err(|e| format!("解析 Token 刷新响应失败: {}", e))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Token 刷新网络请求失败: {}", e))?;
+    let body = resp
+        .json::<Value>()
+        .await
+        .map_err(|e| format!("解析 Token 刷新响应失败: {}", e))?;
 
     let status = body.get("status").and_then(|s| s.as_i64()).unwrap_or(0);
     if status != 1 {
-        let msg = body.get("error_msg")
+        let msg = body
+            .get("error_msg")
             .or_else(|| body.get("msg"))
             .or_else(|| body.get("message"))
             .and_then(|v| v.as_str())
@@ -280,15 +324,30 @@ pub async fn refresh_kugou_token(
         }
     }
 
-    let new_token = data.get("token").and_then(|t| t.as_str()).unwrap_or("").to_string();
+    let new_token = data
+        .get("token")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .to_string();
     if new_token.is_empty() {
         return Err("Token 刷新响应中未找到有效 Token".to_string());
     }
 
-    let new_t1 = data.get("t1").and_then(|s| s.as_str()).map(|s| s.to_string()).unwrap_or_else(|| t1_raw.to_string());
+    let new_t1 = data
+        .get("t1")
+        .and_then(|s| s.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| t1_raw.to_string());
     let new_userid = data.get("userid").cloned().unwrap_or(userid_val);
-    let new_vip_type = data.get("vip_type").cloned().unwrap_or_else(|| base_params.vip_type.clone().unwrap_or(json!(0)));
-    let new_vip_token = data.get("vip_token").and_then(|s| s.as_str()).map(|s| s.to_string()).unwrap_or_else(|| base_params.vip_token.clone().unwrap_or_default());
+    let new_vip_type = data
+        .get("vip_type")
+        .cloned()
+        .unwrap_or_else(|| base_params.vip_type.clone().unwrap_or(json!(0)));
+    let new_vip_token = data
+        .get("vip_token")
+        .and_then(|s| s.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| base_params.vip_token.clone().unwrap_or_default());
 
     Ok(TokenRefreshResult {
         token: new_token,
@@ -314,18 +373,21 @@ pub async fn handle_register_device(State(state): State<AppState>) -> Json<Value
                 "dfid": dfid
             }))
         }
-        Err(e) => {
-            Json(json!({
-                "status": "error",
-                "message": format!("酷狗设备注册失败: {}", e)
-            }))
-        }
+        Err(e) => Json(json!({
+            "status": "error",
+            "message": format!("酷狗设备注册失败: {}", e)
+        })),
     }
 }
 
 pub async fn handle_refresh_token(State(state): State<AppState>) -> Json<Value> {
     let mut cfg = load_kugou_config(&state.paths);
-    let token = cfg.base_params.token.as_ref().map(|s| s.trim().to_string()).unwrap_or_default();
+    let token = cfg
+        .base_params
+        .token
+        .as_ref()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     if token.is_empty() {
         return Json(json!({
             "status": "error",
@@ -361,12 +423,18 @@ pub async fn handle_refresh_token(State(state): State<AppState>) -> Json<Value> 
                 false,
                 &cfg.base_params,
                 None,
-            ).await {
+            )
+            .await
+            {
                 if let Some(data) = body.get("data") {
                     if let Some(vt) = data.get("vip_type").or_else(|| data.get("VipType")) {
                         cfg.base_params.vip_type = Some(vt.clone());
                     }
-                    if let Some(vtoken) = data.get("vip_token").or_else(|| data.get("VipToken")).and_then(|v| v.as_str()) {
+                    if let Some(vtoken) = data
+                        .get("vip_token")
+                        .or_else(|| data.get("VipToken"))
+                        .and_then(|v| v.as_str())
+                    {
                         cfg.base_params.vip_token = Some(vtoken.to_string());
                     }
                     save_kugou_config(&state.paths, &cfg);

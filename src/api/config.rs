@@ -1,16 +1,21 @@
 //! 配置、网关链接与登录状态相关的 API 处理器。
 
+use crate::client::{extract_gateway_download_url, get_kugou_song_url};
+use crate::config::{load_kugou_config, save_kugou_config};
+use crate::constants::{APPID, CLIENTVER, DEFAULT_GATEWAY_URL, PAGE_ID, PID, PPAGE_ID};
+use crate::crypto::{calculate_mid, current_timestamp, sign_android_params, sign_key};
+use crate::gateway::parse_gateway_link;
+use crate::model::AppState;
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::constants::{APPID, CLIENTVER, DEFAULT_GATEWAY_URL, PAGE_ID, PPAGE_ID, PID};
-use crate::model::AppState;
-use crate::crypto::{current_timestamp, calculate_mid, sign_android_params, sign_key};
-use crate::gateway::parse_gateway_link;
-use crate::config::{load_kugou_config, save_kugou_config};
-use crate::client::{get_kugou_song_url, extract_gateway_download_url};
 pub async fn handle_get_config(State(state): State<AppState>) -> Json<Value> {
     let cfg = load_kugou_config(&state.paths);
-    let has_token = cfg.base_params.token.as_ref().map(|t| !t.is_empty()).unwrap_or(false);
+    let has_token = cfg
+        .base_params
+        .token
+        .as_ref()
+        .map(|t| !t.is_empty())
+        .unwrap_or(false);
     let has_userid = match &cfg.base_params.userid {
         Some(Value::Number(n)) => n.as_u64().unwrap_or(0) != 0,
         Some(Value::String(s)) => s != "0" && !s.is_empty(),
@@ -100,12 +105,43 @@ pub async fn handle_forge_link(
     State(state): State<AppState>,
     Json(payload): Json<Value>,
 ) -> Json<Value> {
-    let song_hash = payload.get("song_hash").or_else(|| payload.get("hash")).and_then(|v| v.as_str()).unwrap_or_default();
-    let album_id = payload.get("album_id").and_then(|v| v.as_u64()).or_else(|| payload.get("album_id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())).unwrap_or(0);
-    let album_audio_id = payload.get("album_audio_id").and_then(|v| v.as_u64()).or_else(|| payload.get("album_audio_id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())).unwrap_or(0);
-    let quality = payload.get("quality").and_then(|v| v.as_str()).unwrap_or("128");
-    let singername = payload.get("singername").and_then(|v| v.as_str()).unwrap_or("未知歌手");
-    let songname = payload.get("songname").and_then(|v| v.as_str()).unwrap_or("未知歌曲");
+    let song_hash = payload
+        .get("song_hash")
+        .or_else(|| payload.get("hash"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let album_id = payload
+        .get("album_id")
+        .and_then(|v| v.as_u64())
+        .or_else(|| {
+            payload
+                .get("album_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse().ok())
+        })
+        .unwrap_or(0);
+    let album_audio_id = payload
+        .get("album_audio_id")
+        .and_then(|v| v.as_u64())
+        .or_else(|| {
+            payload
+                .get("album_audio_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse().ok())
+        })
+        .unwrap_or(0);
+    let quality = payload
+        .get("quality")
+        .and_then(|v| v.as_str())
+        .unwrap_or("128");
+    let singername = payload
+        .get("singername")
+        .and_then(|v| v.as_str())
+        .unwrap_or("未知歌手");
+    let songname = payload
+        .get("songname")
+        .and_then(|v| v.as_str())
+        .unwrap_or("未知歌曲");
 
     let cfg = load_kugou_config(&state.paths);
     let res = get_kugou_song_url(
@@ -122,13 +158,21 @@ pub async fn handle_forge_link(
         Ok(json_val) => {
             let download_url = extract_gateway_download_url(&json_val);
 
-            let mid = cfg.base_params.mid.clone().unwrap_or_else(|| calculate_mid("default-guid"));
+            let mid = cfg
+                .base_params
+                .mid
+                .clone()
+                .unwrap_or_else(|| calculate_mid("default-guid"));
             let userid = match &cfg.base_params.userid {
                 Some(Value::Number(n)) => n.to_string(),
                 Some(Value::String(s)) => s.clone(),
                 _ => "0".to_string(),
             };
-            let dfid = cfg.base_params.dfid.clone().unwrap_or_else(|| "-".to_string());
+            let dfid = cfg
+                .base_params
+                .dfid
+                .clone()
+                .unwrap_or_else(|| "-".to_string());
             let clienttime = current_timestamp();
             let key = sign_key(song_hash, &mid, &userid);
 
@@ -169,16 +213,24 @@ pub async fn handle_forge_link(
             let signature = sign_android_params(&params, "");
             params.insert("signature".to_string(), json!(signature));
 
-            let query_str: Vec<String> = params.iter().map(|(k, v)| {
-                let s = match v {
-                    Value::String(str_val) => str_val.clone(),
-                    Value::Number(num) => num.to_string(),
-                    Value::Bool(b) => b.to_string(),
-                    other => serde_json::to_string(other).unwrap_or_default(),
-                };
-                format!("{}={}", k, s)
-            }).collect();
-            let gateway_url = format!("{}?{}", cfg.base_url.unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string()), query_str.join("&"));
+            let query_str: Vec<String> = params
+                .iter()
+                .map(|(k, v)| {
+                    let s = match v {
+                        Value::String(str_val) => str_val.clone(),
+                        Value::Number(num) => num.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        other => serde_json::to_string(other).unwrap_or_default(),
+                    };
+                    format!("{}={}", k, s)
+                })
+                .collect();
+            let gateway_url = format!(
+                "{}?{}",
+                cfg.base_url
+                    .unwrap_or_else(|| DEFAULT_GATEWAY_URL.to_string()),
+                query_str.join("&")
+            );
 
             Json(json!({
                 "status": "success",
@@ -197,22 +249,46 @@ pub async fn handle_forge_link(
 pub async fn handle_auth_status(State(state): State<AppState>) -> Json<Value> {
     let cfg = load_kugou_config(&state.paths);
     let bp = &cfg.base_params;
-    let has_guid = bp.guid.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    let has_dev = bp.dev.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    let has_mac = bp.mac.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    let has_mid = bp.mid.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+    let has_guid = bp
+        .guid
+        .as_ref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let has_dev = bp
+        .dev
+        .as_ref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let has_mac = bp
+        .mac
+        .as_ref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let has_mid = bp
+        .mid
+        .as_ref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
     let has_identity = has_guid && has_dev && has_mac && has_mid;
 
     let dfid_str = bp.dfid.as_deref().unwrap_or("-");
     let has_dfid = !dfid_str.is_empty() && dfid_str != "-";
     let has_server_dfid = has_dfid && bp.dfid_source.as_deref() == Some("server");
-    let has_token = bp.token.as_ref().map(|t| !t.trim().is_empty()).unwrap_or(false);
+    let has_token = bp
+        .token
+        .as_ref()
+        .map(|t| !t.trim().is_empty())
+        .unwrap_or(false);
     let has_user = match &bp.userid {
         Some(Value::Number(n)) => n.as_u64().unwrap_or(0) > 0,
         Some(Value::String(s)) => !s.trim().is_empty() && s != "0",
         _ => false,
     };
-    let has_t1 = bp.t1.as_ref().map(|t| !t.trim().is_empty()).unwrap_or(false);
+    let has_t1 = bp
+        .t1
+        .as_ref()
+        .map(|t| !t.trim().is_empty())
+        .unwrap_or(false);
 
     Json(json!({
         "status": "success",

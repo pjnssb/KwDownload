@@ -1,12 +1,12 @@
 //! 命令行接口定义与分发。
 
-use crate::prelude::*;
+use crate::client::search_kugou;
+use crate::config::load_kugou_config;
 use crate::constants::{BACKEND_VERSION, MIN_FRONTEND_VERSION};
 use crate::model::{AppPaths, AppState};
+use crate::prelude::*;
 use crate::tags::embed_lyrics_to_audio_file;
-use crate::config::load_kugou_config;
-use crate::client::search_kugou;
-use crate::update::archive::{github_repo, current_platform_arch, read_local_frontend_manifest};
+use crate::update::archive::{current_platform_arch, github_repo, read_local_frontend_manifest};
 // ============================================================================
 // CLI 命令行定义
 // ============================================================================
@@ -42,13 +42,9 @@ pub enum Commands {
         no_auto_frontend: bool,
     },
     /// 命令行歌曲搜索
-    Search {
-        keyword: String,
-    },
+    Search { keyword: String },
     /// 嵌入指定音频文件的歌词
-    LyricsEmbed {
-        path: String,
-    },
+    LyricsEmbed { path: String },
     /// 打印当前配置与设备指纹状态
     Config,
     /// 输出当前后端版本与最低兼容前端版本（JSON）
@@ -59,7 +55,7 @@ pub enum Commands {
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let paths = AppPaths::init();
-    
+
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .build()?;
@@ -123,7 +119,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             crate::server::run_server(state, port, no_browser, !no_auto_frontend).await?;
         }
         None => {
-            crate::server::run_server(state, cli.port, cli.no_browser, !cli.no_auto_frontend).await?;
+            crate::server::run_server(state, cli.port, cli.no_browser, !cli.no_auto_frontend)
+                .await?;
         }
     }
 

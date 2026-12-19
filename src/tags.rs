@@ -63,7 +63,11 @@ pub fn extract_embedded_lyrics(audio_path: &Path) -> Option<String> {
         }
         for item in tag.items() {
             let key_str = format!("{:?}", item.key());
-            if key_str.contains("Lyrics") || key_str.contains("USLT") || key_str.contains("LYRICS") || key_str.contains("©lyr") {
+            if key_str.contains("Lyrics")
+                || key_str.contains("USLT")
+                || key_str.contains("LYRICS")
+                || key_str.contains("©lyr")
+            {
                 if let ItemValue::Text(ref text) = item.value() {
                     if !text.trim().is_empty() {
                         return Some(text.clone());

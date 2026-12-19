@@ -1,10 +1,10 @@
 //! 概念版 VIP 自动续期（领取 VIP）API。
 
+use crate::client::kugou_request;
+use crate::config::{load_kugou_config, save_kugou_config};
+use crate::model::AppState;
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::model::AppState;
-use crate::config::{load_kugou_config, save_kugou_config};
-use crate::client::kugou_request;
 pub async fn handle_claim_vip(State(state): State<AppState>) -> Json<Value> {
     let cfg = load_kugou_config(&state.paths);
     let token = cfg.base_params.token.clone().unwrap_or_default();
@@ -27,14 +27,20 @@ pub async fn handle_claim_vip(State(state): State<AppState>) -> Json<Value> {
     let paths_clone = state.paths.clone();
 
     tokio::spawn(async move {
-        println!("[VIP自动续期] 正在为账号 {} 执行听歌上报与模拟广告刷取...", userid);
+        println!(
+            "[VIP自动续期] 正在为账号 {} 执行听歌上报与模拟广告刷取...",
+            userid
+        );
 
         // 1. 听歌上报
         let mut listen_params = BTreeMap::new();
         listen_params.insert("clientver".to_string(), json!(10566));
         let listen_body = json!({ "mixsongid": 666075191 });
         let mut listen_headers = HashMap::new();
-        listen_headers.insert("user-agent", "Android13-1070-10566-201-0-ReportPlaySongToServerProtocol-wifi");
+        listen_headers.insert(
+            "user-agent",
+            "Android13-1070-10566-201-0-ReportPlaySongToServerProtocol-wifi",
+        );
 
         let _ = kugou_request(
             &client,
@@ -47,7 +53,8 @@ pub async fn handle_claim_vip(State(state): State<AppState>) -> Json<Value> {
             false,
             &base_params,
             Some(listen_headers),
-        ).await;
+        )
+        .await;
 
         // 2. 模拟播放广告 8 次，每次间隔 16 秒防风控
         let mut success_count = 0;
@@ -73,7 +80,9 @@ pub async fn handle_claim_vip(State(state): State<AppState>) -> Json<Value> {
                 false,
                 &base_params,
                 None,
-            ).await {
+            )
+            .await
+            {
                 Ok(body) => {
                     if body.get("status").and_then(|s| s.as_i64()) == Some(1) {
                         success_count += 1;
@@ -101,9 +110,13 @@ pub async fn handle_claim_vip(State(state): State<AppState>) -> Json<Value> {
             false,
             &base_params,
             None,
-        ).await;
+        )
+        .await;
 
-        println!("[VIP自动续期] 广告模拟完成 (成功 {}/8)，奖励领取结果: {:?}", success_count, reward_res);
+        println!(
+            "[VIP自动续期] 广告模拟完成 (成功 {}/8)，奖励领取结果: {:?}",
+            success_count, reward_res
+        );
 
         // 4. 刷新一次 VIP 状态
         let mut vip_query = BTreeMap::new();
@@ -119,13 +132,19 @@ pub async fn handle_claim_vip(State(state): State<AppState>) -> Json<Value> {
             false,
             &base_params,
             None,
-        ).await {
+        )
+        .await
+        {
             let mut latest_cfg = load_kugou_config(&paths_clone);
             if let Some(data) = body.get("data") {
                 if let Some(vt) = data.get("vip_type").or_else(|| data.get("VipType")) {
                     latest_cfg.base_params.vip_type = Some(vt.clone());
                 }
-                if let Some(vtoken) = data.get("vip_token").or_else(|| data.get("VipToken")).and_then(|v| v.as_str()) {
+                if let Some(vtoken) = data
+                    .get("vip_token")
+                    .or_else(|| data.get("VipToken"))
+                    .and_then(|v| v.as_str())
+                {
                     latest_cfg.base_params.vip_token = Some(vtoken.to_string());
                 }
                 save_kugou_config(&paths_clone, &latest_cfg);

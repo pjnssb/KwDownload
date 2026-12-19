@@ -1,8 +1,8 @@
 //! 配置文件读写与设备身份初始化。
 
-use crate::prelude::*;
-use crate::model::{AppPaths, KuGouBaseParams, AppConfig};
 use crate::crypto::calculate_mid;
+use crate::model::{AppConfig, AppPaths, KuGouBaseParams};
+use crate::prelude::*;
 // ============================================================================
 // 配置文件读写
 // ============================================================================
@@ -18,7 +18,9 @@ pub fn ensure_device_identity(params: &mut KuGouBaseParams) {
     if params.dev.is_none() || params.dev.as_deref() == Some("") {
         let mut rng = rand::thread_rng();
         let chars: Vec<char> = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars().collect();
-        let dev_str: String = (0..10).map(|_| chars[rng.gen_range(0..chars.len())]).collect();
+        let dev_str: String = (0..10)
+            .map(|_| chars[rng.gen_range(0..chars.len())])
+            .collect();
         params.dev = Some(dev_str);
     }
     if params.mac.is_none() || params.mac.as_deref() == Some("") {

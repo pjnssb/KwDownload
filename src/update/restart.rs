@@ -61,8 +61,8 @@ pub fn collect_restart_args() -> Vec<String> {
 
 /// 跨平台安全替换当前后端二进制并重启进程（兼容 Linux / macOS / Windows 文件占用）
 pub fn schedule_self_replace_and_restart(new_binary_path: &Path) -> Result<(), String> {
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("无法定位当前后端可执行文件路径: {}", e))?;
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("无法定位当前后端可执行文件路径: {}", e))?;
     let exe_dir = current_exe
         .parent()
         .ok_or_else(|| "无法获取可执行文件目录".to_string())?;
@@ -71,22 +71,16 @@ pub fn schedule_self_replace_and_restart(new_binary_path: &Path) -> Result<(), S
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let staged = exe_dir.join(format!(
-            ".kwdownload_new_{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        fs::copy(new_binary_path, &staged)
-            .map_err(|e| format!("复制新版本后端失败: {}", e))?;
+        let staged = exe_dir.join(format!(".kwdownload_new_{}", uuid::Uuid::new_v4().simple()));
+        fs::copy(new_binary_path, &staged).map_err(|e| format!("复制新版本后端失败: {}", e))?;
         let mut perms = fs::metadata(&staged)
             .map_err(|e| format!("读取权限失败: {}", e))?
             .permissions();
         perms.set_mode(0o755);
-        fs::set_permissions(&staged, perms)
-            .map_err(|e| format!("设置可执行权限失败: {}", e))?;
+        fs::set_permissions(&staged, perms).map_err(|e| format!("设置可执行权限失败: {}", e))?;
 
         // Unix 允许原子 rename 覆盖正在运行的二进制（原 inode 继续运行至进程退出）
-        fs::rename(&staged, &current_exe)
-            .map_err(|e| format!("原子替换后端文件失败: {}", e))?;
+        fs::rename(&staged, &current_exe).map_err(|e| format!("原子替换后端文件失败: {}", e))?;
 
         let exe_to_run = current_exe.clone();
         tokio::spawn(async move {
@@ -108,8 +102,7 @@ pub fn schedule_self_replace_and_restart(new_binary_path: &Path) -> Result<(), S
             ".kwdownload_new_{}.exe",
             uuid::Uuid::new_v4().simple()
         ));
-        fs::copy(new_binary_path, &staged)
-            .map_err(|e| format!("复制新版本 exe 失败: {}", e))?;
+        fs::copy(new_binary_path, &staged).map_err(|e| format!("复制新版本 exe 失败: {}", e))?;
 
         // Windows 允许将正在运行的 exe 重命名为 .exe.old，再把新版移动到原路径
         let old_exe = current_exe.with_extension("exe.old");

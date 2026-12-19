@@ -1,11 +1,11 @@
 //! 扫码登录 API：二维码生成与登录状态轮询。
 
+use crate::config::{load_kugou_config, save_kugou_config};
+use crate::constants::{APPID, CLIENTVER, SRCAPPID, USER_AGENT};
+use crate::crypto::{calculate_mid, current_timestamp, sign_web_params};
+use crate::model::AppState;
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::constants::{APPID, CLIENTVER, SRCAPPID, USER_AGENT};
-use crate::model::AppState;
-use crate::crypto::{current_timestamp, calculate_mid, sign_web_params};
-use crate::config::{load_kugou_config, save_kugou_config};
 // ============================================================================
 // 登录与设备管理 API
 // ============================================================================
@@ -25,7 +25,7 @@ pub fn generate_qrcode_data_url(content: &str) -> Result<String, String> {
 pub async fn handle_qr_start(State(state): State<AppState>) -> Json<Value> {
     let clienttime = current_timestamp();
     let mut cfg = load_kugou_config(&state.paths);
-    
+
     // 确保设备指纹存在
     if cfg.base_params.guid.is_none() {
         let guid = uuid::Uuid::new_v4().to_string();
@@ -36,7 +36,10 @@ pub async fn handle_qr_start(State(state): State<AppState>) -> Json<Value> {
     }
 
     let dfid = cfg.base_params.dfid.unwrap_or_else(|| "-".to_string());
-    let mid = cfg.base_params.mid.unwrap_or_else(|| calculate_mid("default-guid"));
+    let mid = cfg
+        .base_params
+        .mid
+        .unwrap_or_else(|| calculate_mid("default-guid"));
 
     let mut params = BTreeMap::new();
     params.insert("appid".to_string(), json!(1001));
@@ -76,11 +79,17 @@ pub async fn handle_qr_start(State(state): State<AppState>) -> Json<Value> {
         .await
     {
         Ok(r) => r.json::<Value>().await.unwrap_or(json!({})),
-        Err(e) => return Json(json!({"status": "error", "message": format!("网络请求失败: {}", e)})),
+        Err(e) => {
+            return Json(json!({"status": "error", "message": format!("网络请求失败: {}", e)}))
+        }
     };
 
     let data = resp.get("data").cloned().unwrap_or(json!({}));
-    let qrcode_key = data.get("qrcode").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let qrcode_key = data
+        .get("qrcode")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
 
     if qrcode_key.is_empty() {
         return Json(json!({
@@ -89,7 +98,10 @@ pub async fn handle_qr_start(State(state): State<AppState>) -> Json<Value> {
         }));
     }
 
-    let raw_img = data.get("qrcode_img").and_then(|v| v.as_str()).unwrap_or_default();
+    let raw_img = data
+        .get("qrcode_img")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let qrcode_base64 = if !raw_img.is_empty() {
         raw_img.to_string()
     } else {
@@ -120,8 +132,16 @@ pub async fn handle_qr_check(
 
     let clienttime = current_timestamp();
     let mut cfg = load_kugou_config(&state.paths);
-    let dfid = cfg.base_params.dfid.clone().unwrap_or_else(|| "-".to_string());
-    let mid = cfg.base_params.mid.clone().unwrap_or_else(|| calculate_mid("default-guid"));
+    let dfid = cfg
+        .base_params
+        .dfid
+        .clone()
+        .unwrap_or_else(|| "-".to_string());
+    let mid = cfg
+        .base_params
+        .mid
+        .clone()
+        .unwrap_or_else(|| calculate_mid("default-guid"));
 
     let mut params = BTreeMap::new();
     params.insert("plat".to_string(), json!(4));

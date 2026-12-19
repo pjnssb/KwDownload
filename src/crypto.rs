@@ -1,8 +1,8 @@
 //! 密码学、哈希与签名工具（MD5/AES/RSA/签名）。
 
+use crate::constants::{APPID, SIGNATURE_SALT, SIGN_KEY_SALT, WEB_SIGNATURE_SALT};
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::constants::{APPID, SIGNATURE_SALT, SIGN_KEY_SALT, WEB_SIGNATURE_SALT};
 // ============================================================================
 // 密码学、哈希与签名工具
 // ============================================================================
@@ -52,7 +52,10 @@ pub fn sign_android_params(params: &BTreeMap<String, Value>, body_str: &str) -> 
         };
         sorted_str.push_str(&format!("{}={}", k, val_str));
     }
-    let to_hash = format!("{}{}{}{}", SIGNATURE_SALT, sorted_str, body_str, SIGNATURE_SALT);
+    let to_hash = format!(
+        "{}{}{}{}",
+        SIGNATURE_SALT, sorted_str, body_str, SIGNATURE_SALT
+    );
     md5_hex(to_hash.as_bytes())
 }
 
@@ -90,12 +93,18 @@ pub fn aes_cbc_encrypt(data: &[u8], key: &[u8], iv: &[u8]) -> Result<Vec<u8>, St
     let mut buf = vec![0u8; data.len() + pad_len];
     buf[..data.len()].copy_from_slice(data);
     if key.len() == 16 {
-        let cipher = Aes128CbcEnc::new_from_slices(key, iv).map_err(|e| format!("AES key/iv 错误: {}", e))?;
-        let res = cipher.encrypt_padded_mut::<Pkcs7>(&mut buf, data.len()).map_err(|e| format!("AES 加密填充失败: {:?}", e))?;
+        let cipher = Aes128CbcEnc::new_from_slices(key, iv)
+            .map_err(|e| format!("AES key/iv 错误: {}", e))?;
+        let res = cipher
+            .encrypt_padded_mut::<Pkcs7>(&mut buf, data.len())
+            .map_err(|e| format!("AES 加密填充失败: {:?}", e))?;
         Ok(res.to_vec())
     } else if key.len() == 32 {
-        let cipher = Aes256CbcEnc::new_from_slices(key, iv).map_err(|e| format!("AES key/iv 错误: {}", e))?;
-        let res = cipher.encrypt_padded_mut::<Pkcs7>(&mut buf, data.len()).map_err(|e| format!("AES 加密填充失败: {:?}", e))?;
+        let cipher = Aes256CbcEnc::new_from_slices(key, iv)
+            .map_err(|e| format!("AES key/iv 错误: {}", e))?;
+        let res = cipher
+            .encrypt_padded_mut::<Pkcs7>(&mut buf, data.len())
+            .map_err(|e| format!("AES 加密填充失败: {:?}", e))?;
         Ok(res.to_vec())
     } else {
         Err(format!("不支持的 AES 密钥长度: {}", key.len()))
@@ -105,12 +114,18 @@ pub fn aes_cbc_encrypt(data: &[u8], key: &[u8], iv: &[u8]) -> Result<Vec<u8>, St
 pub fn aes_cbc_decrypt(data: &[u8], key: &[u8], iv: &[u8]) -> Result<Vec<u8>, String> {
     let mut buf = data.to_vec();
     if key.len() == 16 {
-        let cipher = Aes128CbcDec::new_from_slices(key, iv).map_err(|e| format!("AES key/iv 错误: {}", e))?;
-        let res = cipher.decrypt_padded_mut::<Pkcs7>(&mut buf).map_err(|e| format!("AES 解密填充失败: {:?}", e))?;
+        let cipher = Aes128CbcDec::new_from_slices(key, iv)
+            .map_err(|e| format!("AES key/iv 错误: {}", e))?;
+        let res = cipher
+            .decrypt_padded_mut::<Pkcs7>(&mut buf)
+            .map_err(|e| format!("AES 解密填充失败: {:?}", e))?;
         Ok(res.to_vec())
     } else if key.len() == 32 {
-        let cipher = Aes256CbcDec::new_from_slices(key, iv).map_err(|e| format!("AES key/iv 错误: {}", e))?;
-        let res = cipher.decrypt_padded_mut::<Pkcs7>(&mut buf).map_err(|e| format!("AES 解密填充失败: {:?}", e))?;
+        let cipher = Aes256CbcDec::new_from_slices(key, iv)
+            .map_err(|e| format!("AES key/iv 错误: {}", e))?;
+        let res = cipher
+            .decrypt_padded_mut::<Pkcs7>(&mut buf)
+            .map_err(|e| format!("AES 解密填充失败: {:?}", e))?;
         Ok(res.to_vec())
     } else {
         Err(format!("不支持的 AES 密钥长度: {}", key.len()))
@@ -122,7 +137,11 @@ pub fn crypto_aes_encrypt_with_key_iv(text: &str, key: &str, iv: &str) -> Result
     Ok(hex::encode(encrypted))
 }
 
-pub fn crypto_aes_encrypt(value: &Value, key_opt: Option<&str>, iv_opt: Option<&str>) -> Result<Value, String> {
+pub fn crypto_aes_encrypt(
+    value: &Value,
+    key_opt: Option<&str>,
+    iv_opt: Option<&str>,
+) -> Result<Value, String> {
     let text = if value.is_object() || value.is_array() {
         serde_json::to_string(value).unwrap_or_default()
     } else if let Some(s) = value.as_str() {
@@ -137,10 +156,16 @@ pub fn crypto_aes_encrypt(value: &Value, key_opt: Option<&str>, iv_opt: Option<&
     } else {
         let mut rng = rand::thread_rng();
         let chars: Vec<char> = "0123456789abcdefghijklmnopqrstuvwxyz".chars().collect();
-        let temp_key: String = (0..16).map(|_| chars[rng.gen_range(0..chars.len())]).collect();
+        let temp_key: String = (0..16)
+            .map(|_| chars[rng.gen_range(0..chars.len())])
+            .collect();
         let derived_key = md5_hex(temp_key.as_bytes());
         let derived_iv = derived_key[16..32].to_string();
-        let encrypted = aes_cbc_encrypt(text.as_bytes(), derived_key.as_bytes(), derived_iv.as_bytes())?;
+        let encrypted = aes_cbc_encrypt(
+            text.as_bytes(),
+            derived_key.as_bytes(),
+            derived_iv.as_bytes(),
+        )?;
         Ok(json!({
             "str": hex::encode(encrypted),
             "key": temp_key
@@ -179,7 +204,9 @@ pub fn playlist_aes_encrypt(value: &Value, temp_key_opt: Option<&str>) -> Result
         None => {
             let mut rng = rand::thread_rng();
             let chars: Vec<char> = "0123456789abcdefghijklmnopqrstuvwxyz".chars().collect();
-            (0..6).map(|_| chars[rng.gen_range(0..chars.len())]).collect()
+            (0..6)
+                .map(|_| chars[rng.gen_range(0..chars.len())])
+                .collect()
         }
     };
     let digest = md5_hex(temp_key.as_bytes());

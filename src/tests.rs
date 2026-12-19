@@ -2,7 +2,6 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::prelude::*;
     use crate::auth::login::*;
     use crate::client::*;
     use crate::config::*;
@@ -13,6 +12,7 @@ mod tests {
     use crate::model::*;
     use crate::naming::*;
     use crate::pages::*;
+    use crate::prelude::*;
     use crate::update::archive::*;
     use crate::update::handlers::*;
     use crate::update::release::*;
@@ -61,7 +61,8 @@ mod tests {
 
     #[test]
     fn test_krc_convert() {
-        let sample_krc = "[ti:Test Song]\n[ar:Test Artist]\n[1000,2000]<0,500,0>Hello <500,500,0>World\n";
+        let sample_krc =
+            "[ti:Test Song]\n[ar:Test Artist]\n[1000,2000]<0,500,0>Hello <500,500,0>World\n";
         let lrc = convert_krc_to_lrc(sample_krc);
         assert!(lrc.contains("[ti:Test Song]"));
         assert!(lrc.contains("[00:01.00]Hello World"));
@@ -69,7 +70,8 @@ mod tests {
 
     #[test]
     fn test_parse_krc_lines_word_timing() {
-        let sample = "[ti:x]\n[1000,2000]<0,500,0>Hello <500,500,0>World\n[4000,1000]<0,1000,0>再见\n";
+        let sample =
+            "[ti:x]\n[1000,2000]<0,500,0>Hello <500,500,0>World\n[4000,1000]<0,1000,0>再见\n";
         let lines = parse_krc_lines(sample);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0]["text"], "Hello World");
@@ -87,7 +89,8 @@ mod tests {
     fn test_parse_krc_lines_keeps_word_spacing() {
         // 英文 KRC 常把词间空格单独切成一个时间段，必须保留空格，
         // 否则逐字歌词会渲染成 "Irememberyou"。
-        let sample = "[0,3000]<0,200,0>I<200,100,0> <300,300,0>remember<600,100,0> <700,400,0>you\n";
+        let sample =
+            "[0,3000]<0,200,0>I<200,100,0> <300,300,0>remember<600,100,0> <700,400,0>you\n";
         let lines = parse_krc_lines(sample);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0]["text"], "I remember you");
@@ -111,7 +114,8 @@ mod tests {
 
     #[test]
     fn test_parse_gateway_link() {
-        let url = "https://gateway.kugou.com/v5/url?dfid=testdfid&mid=123456&token=testtoken&userid=999";
+        let url =
+            "https://gateway.kugou.com/v5/url?dfid=testdfid&mid=123456&token=testtoken&userid=999";
         let (base, params) = parse_gateway_link(url).unwrap();
         assert_eq!(base, "https://gateway.kugou.com/v5/url");
         assert_eq!(params.dfid.unwrap(), "testdfid");
@@ -161,10 +165,22 @@ mod tests {
 
     #[test]
     fn test_split_artist_title() {
-        assert_eq!(split_artist_title("Beyond - 海阔天空"), ("Beyond".to_string(), "海阔天空".to_string()));
-        assert_eq!(split_artist_title("Beyond-海阔天空.mp3"), ("Beyond".to_string(), "海阔天空".to_string()));
-        assert_eq!(split_artist_title("单曲名"), ("".to_string(), "单曲名".to_string()));
-        assert_eq!(split_artist_title("a - b - c"), ("a".to_string(), "b - c".to_string()));
+        assert_eq!(
+            split_artist_title("Beyond - 海阔天空"),
+            ("Beyond".to_string(), "海阔天空".to_string())
+        );
+        assert_eq!(
+            split_artist_title("Beyond-海阔天空.mp3"),
+            ("Beyond".to_string(), "海阔天空".to_string())
+        );
+        assert_eq!(
+            split_artist_title("单曲名"),
+            ("".to_string(), "单曲名".to_string())
+        );
+        assert_eq!(
+            split_artist_title("a - b - c"),
+            ("a".to_string(), "b - c".to_string())
+        );
     }
 
     #[test]
@@ -284,9 +300,16 @@ mod tests {
         let res = handle_qr_start(State(state)).await;
         let json_val = res.0;
         println!("Live QR API result: {}", json_val);
-        assert_eq!(json_val.get("status").and_then(|v| v.as_str()), Some("success"));
+        assert_eq!(
+            json_val.get("status").and_then(|v| v.as_str()),
+            Some("success")
+        );
         assert!(json_val.get("qrcode_key").is_some());
-        assert!(!json_val.get("qrcode_base64").and_then(|v| v.as_str()).unwrap_or("").is_empty());
+        assert!(!json_val
+            .get("qrcode_base64")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .is_empty());
     }
 
     /// 回归测试：遗留 printer 配置键既要在加载时剔除，也不得在保存时被 flatten extra 写回。
@@ -357,7 +380,10 @@ mod tests {
                 key
             );
         }
-        assert_eq!(obj.get("keep_me").and_then(|v| v.as_str()), Some("should-survive"));
+        assert_eq!(
+            obj.get("keep_me").and_then(|v| v.as_str()),
+            Some("should-survive")
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -386,9 +412,18 @@ mod tests {
     #[test]
     fn test_semver_and_linked_update_decision() {
         assert_eq!(compare_semver_str("v1.0.0", "1.0.0"), Some(Ordering::Equal));
-        assert_eq!(compare_semver_str("v1.0.1", "v1.0.0"), Some(Ordering::Greater));
-        assert_eq!(compare_semver_str("v1.1.0", "v1.0.9"), Some(Ordering::Greater));
-        assert_eq!(compare_semver_str("v2.0.0-rc.1", "v2.0.0"), Some(Ordering::Less));
+        assert_eq!(
+            compare_semver_str("v1.0.1", "v1.0.0"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_semver_str("v1.1.0", "v1.0.9"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_semver_str("v2.0.0-rc.1", "v2.0.0"),
+            Some(Ordering::Less)
+        );
 
         // 后端热修复 v1.0.1，MIN_FRONTEND_VERSION 仍为 v1.0.0 -> 本地 v1.0.0 前端无需替换
         assert!(!should_update_frontend_for_backend(
@@ -421,10 +456,8 @@ mod tests {
             zw.start_file("index.html", opts).unwrap();
             zw.write_all(b"<html>v1.2.0</html>").unwrap();
             zw.start_file("version.json", opts).unwrap();
-            zw.write_all(
-                br#"{"frontend_version":"v1.2.0","min_backend_version":"v1.0.0"}"#,
-            )
-            .unwrap();
+            zw.write_all(br#"{"frontend_version":"v1.2.0","min_backend_version":"v1.0.0"}"#)
+                .unwrap();
             // 故意注入路径穿越条目，验证安全解压器会忽略它
             zw.start_file("../escaped.txt", opts).unwrap();
             zw.write_all(b"evil").unwrap();
@@ -490,5 +523,3 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 }
-
-

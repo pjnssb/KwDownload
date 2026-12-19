@@ -1,10 +1,10 @@
 //! 歌单 API 处理器（用户歌单与歌单曲目）。
 
+use crate::client::kugou_request;
+use crate::config::load_kugou_config;
+use crate::model::AppState;
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::model::AppState;
-use crate::config::load_kugou_config;
-use crate::client::kugou_request;
 // ============================================================================
 // 歌单 API 处理
 // ============================================================================
@@ -14,7 +14,10 @@ pub async fn handle_user_playlist(
     Query(query): Query<HashMap<String, String>>,
 ) -> Json<Value> {
     let page: u32 = query.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
-    let pagesize: u32 = query.get("pagesize").and_then(|p| p.parse().ok()).unwrap_or(30);
+    let pagesize: u32 = query
+        .get("pagesize")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(30);
 
     let cfg = load_kugou_config(&state.paths);
     let userid_val = cfg.base_params.userid.clone().unwrap_or(json!(0));
@@ -62,7 +65,10 @@ pub async fn handle_playlist_tracks(
 ) -> Json<Value> {
     let listid = query.get("listid").cloned().unwrap_or_default();
     let page: u32 = query.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
-    let pagesize: u32 = query.get("pagesize").and_then(|p| p.parse().ok()).unwrap_or(50);
+    let pagesize: u32 = query
+        .get("pagesize")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(50);
 
     let cfg = load_kugou_config(&state.paths);
     let userid_val = cfg.base_params.userid.clone().unwrap_or(json!(0));

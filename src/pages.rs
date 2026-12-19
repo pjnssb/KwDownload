@@ -1,8 +1,8 @@
 //! 静态页面入口（仅从磁盘读取 static/，零编译期前端耦合）。
 
-use crate::prelude::*;
 use crate::constants::BACKEND_VERSION;
 use crate::model::AppState;
+use crate::prelude::*;
 /// 纯静态入口（仅从磁盘读取 static/，零编译期前端耦合）
 pub async fn handle_static_page(static_dir: &Path, filename: &str) -> Response {
     let target = static_dir.join(filename);

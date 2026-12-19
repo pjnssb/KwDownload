@@ -1,23 +1,36 @@
 //! 搜索、下载与下载状态相关的 API 处理器。
 
+use crate::client::{
+    extract_gateway_download_url, get_kugou_krc, get_kugou_song_url, search_kugou,
+};
+use crate::config::load_kugou_config;
+use crate::download::execute_download;
+use crate::krc::{convert_krc_to_elrc, convert_krc_to_lrc};
+use crate::model::{AppState, DownloadTask};
+use crate::naming::{normalize_artist_title, parse_song_name_from_lrc, sanitize_filename};
 use crate::prelude::*;
 use serde_json::{json, Value};
-use crate::naming::{normalize_artist_title, parse_song_name_from_lrc, sanitize_filename};
-use crate::model::{DownloadTask, AppState};
-use crate::krc::{convert_krc_to_lrc, convert_krc_to_elrc};
-use crate::config::load_kugou_config;
-use crate::client::{search_kugou, get_kugou_song_url, extract_gateway_download_url, get_kugou_krc};
-use crate::download::execute_download;
 pub async fn handle_search(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Json<Value> {
     let keyword = query.get("keyword").cloned().unwrap_or_default();
     let page: u32 = query.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
-    let pagesize: u32 = query.get("pagesize").and_then(|p| p.parse().ok()).unwrap_or(30);
+    let pagesize: u32 = query
+        .get("pagesize")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(30);
 
     let cfg = load_kugou_config(&state.paths);
-    match search_kugou(&state.http_client, &keyword, page, pagesize, &cfg.base_params).await {
+    match search_kugou(
+        &state.http_client,
+        &keyword,
+        page,
+        pagesize,
+        &cfg.base_params,
+    )
+    .await
+    {
         Ok(val) => Json(val),
         Err(err) => Json(json!({"status": 0, "message": err})),
     }
@@ -40,17 +53,42 @@ pub async fn handle_kugou_download(
     let album_id = payload
         .get("album_id")
         .and_then(|v| v.as_u64())
-        .or_else(|| payload.get("album_id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()))
+        .or_else(|| {
+            payload
+                .get("album_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse().ok())
+        })
         .unwrap_or(0);
     let album_audio_id = payload
         .get("album_audio_id")
         .and_then(|v| v.as_u64())
-        .or_else(|| payload.get("album_audio_id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()))
+        .or_else(|| {
+            payload
+                .get("album_audio_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse().ok())
+        })
         .unwrap_or(0);
-    let quality = payload.get("quality").and_then(|v| v.as_str()).unwrap_or("128").to_string();
-    let mut singername = payload.get("singername").and_then(|v| v.as_str()).unwrap_or("未知歌手").to_string();
-    let mut songname = payload.get("songname").and_then(|v| v.as_str()).unwrap_or("未知歌曲").to_string();
-    let embed_lyrics = payload.get("embed_lyrics").and_then(|v| v.as_bool()).unwrap_or(false);
+    let quality = payload
+        .get("quality")
+        .and_then(|v| v.as_str())
+        .unwrap_or("128")
+        .to_string();
+    let mut singername = payload
+        .get("singername")
+        .and_then(|v| v.as_str())
+        .unwrap_or("未知歌手")
+        .to_string();
+    let mut songname = payload
+        .get("songname")
+        .and_then(|v| v.as_str())
+        .unwrap_or("未知歌曲")
+        .to_string();
+    let embed_lyrics = payload
+        .get("embed_lyrics")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let embed_split_lyrics = payload
         .get("embed_split_lyrics")
         .and_then(|v| v.as_bool())
@@ -111,7 +149,9 @@ pub async fn handle_kugou_download(
             .split_download_dir
             .map(PathBuf::from)
             .unwrap_or_else(|| state.paths.downloads_dir.join("伴奏分离"));
-        split_dir.join(&safe_stem).join(format!("{}.{}", safe_stem, ext))
+        split_dir
+            .join(&safe_stem)
+            .join(format!("{}.{}", safe_stem, ext))
     } else {
         let download_dir = cfg
             .download_dir
@@ -185,7 +225,11 @@ pub async fn handle_kugou_download(
                 final_stem = sanitize_filename(&detected);
             }
             // 校验：解析出的文件名必须包含搜索接口返回的歌名，否则强制 "歌手 - 歌名"
-            if !songname_clone.is_empty() && !final_stem.to_lowercase().contains(&songname_clone.to_lowercase()) {
+            if !songname_clone.is_empty()
+                && !final_stem
+                    .to_lowercase()
+                    .contains(&songname_clone.to_lowercase())
+            {
                 final_stem = safe_stem_clone.clone();
             }
         }

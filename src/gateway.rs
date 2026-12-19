@@ -1,16 +1,21 @@
 //! 网关 URL 解析工具。
 
-use crate::prelude::*;
 use crate::constants::{APPID, CLIENTVER};
-use crate::model::KuGouBaseParams;
 use crate::crypto::calculate_mid;
+use crate::model::KuGouBaseParams;
+use crate::prelude::*;
 // ============================================================================
 // 网关 URL 解析工具
 // ============================================================================
 
 pub fn parse_gateway_link(url_str: &str) -> Result<(String, KuGouBaseParams), String> {
     let parsed = url::Url::parse(url_str).map_err(|e| format!("URL 格式不合法: {}", e))?;
-    let base_url = format!("{}://{}{}", parsed.scheme(), parsed.host_str().unwrap_or(""), parsed.path());
+    let base_url = format!(
+        "{}://{}{}",
+        parsed.scheme(),
+        parsed.host_str().unwrap_or(""),
+        parsed.path()
+    );
 
     let mut params = KuGouBaseParams::default();
     let mut guid = String::new();
@@ -25,7 +30,9 @@ pub fn parse_gateway_link(url_str: &str) -> Result<(String, KuGouBaseParams), St
             "token" => params.token = Some(v.to_string()),
             "userid" => params.userid = Some(json!(v.parse::<u64>().unwrap_or(0))),
             "appid" => params.appid = Some(json!(v.parse::<u64>().unwrap_or(APPID as u64))),
-            "clientver" => params.clientver = Some(json!(v.parse::<u64>().unwrap_or(CLIENTVER as u64))),
+            "clientver" => {
+                params.clientver = Some(json!(v.parse::<u64>().unwrap_or(CLIENTVER as u64)))
+            }
             "vip_type" | "vipType" => params.vip_type = Some(json!(v.parse::<i64>().unwrap_or(0))),
             "vip_token" | "viptoken" => params.vip_token = Some(v.to_string()),
             _ => {}

@@ -25,8 +25,14 @@ impl SemVer {
         };
         let mut parts = core.split('.');
         let major = parts.next()?.parse::<u64>().ok()?;
-        let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let minor = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let patch = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
         Some(Self {
             major,
             minor,

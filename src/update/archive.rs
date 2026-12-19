@@ -1,7 +1,7 @@
 //! Release 归档工具：SHA-256、校验和解析、ZIP/TAR 安全解压与前端目录原子替换。
 
+use crate::constants::{DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPO};
 use crate::prelude::*;
-use crate::constants::{DEFAULT_GITHUB_REPO, DEFAULT_GITHUB_API_BASE};
 use crate::version::FrontendManifest;
 #[derive(Debug, Clone, Deserialize)]
 pub struct GithubReleaseAsset {
@@ -120,7 +120,8 @@ pub fn sanitize_archive_rel_path(path: &Path) -> Option<PathBuf> {
 pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dest_dir).map_err(|e| format!("创建解压目录失败: {}", e))?;
     let reader = Cursor::new(zip_bytes);
-    let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("ZIP 归档格式无效: {}", e))?;
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|e| format!("ZIP 归档格式无效: {}", e))?;
 
     for i in 0..archive.len() {
         let mut file = archive
@@ -212,8 +213,7 @@ pub fn atomic_replace_frontend_dir(
     let backup_dir = parent.join(format!(".static_backup_{}", uuid::Uuid::new_v4().simple()));
     let had_existing = static_dir.exists();
     if had_existing {
-        fs::rename(static_dir, &backup_dir)
-            .map_err(|e| format!("备份现有前端目录失败: {}", e))?;
+        fs::rename(static_dir, &backup_dir).map_err(|e| format!("备份现有前端目录失败: {}", e))?;
     }
 
     if let Err(e) = fs::rename(&source_dir, static_dir) {

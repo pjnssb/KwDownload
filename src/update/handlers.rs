@@ -1,13 +1,21 @@
 //! 版本与热更新相关的 HTTP API 处理器。
 
-use crate::prelude::*;
-use serde_json::{json, Value};
 use crate::constants::{BACKEND_VERSION, MIN_FRONTEND_VERSION};
 use crate::model::AppState;
-use crate::version::compare_semver_str;
-use crate::update::archive::{github_repo, current_platform_arch, read_local_frontend_manifest, is_frontend_present, sha256_hex, extract_zip_safely, extract_tar_gz_safely};
-use crate::update::release::{github_download_bytes, fetch_github_release_by_tag, fetch_github_latest_release, fetch_release_version_meta, fetch_release_checksums, find_frontend_asset, find_backend_asset, select_release_for_frontend, download_and_install_frontend_from_release, should_update_frontend_for_backend};
+use crate::prelude::*;
+use crate::update::archive::{
+    current_platform_arch, extract_tar_gz_safely, extract_zip_safely, github_repo,
+    is_frontend_present, read_local_frontend_manifest, sha256_hex,
+};
+use crate::update::release::{
+    download_and_install_frontend_from_release, fetch_github_latest_release,
+    fetch_github_release_by_tag, fetch_release_checksums, fetch_release_version_meta,
+    find_backend_asset, find_frontend_asset, github_download_bytes, select_release_for_frontend,
+    should_update_frontend_for_backend,
+};
 use crate::update::restart::{find_extracted_binary, schedule_self_replace_and_restart};
+use crate::version::compare_semver_str;
+use serde_json::{json, Value};
 pub async fn handle_version(State(state): State<AppState>) -> Json<Value> {
     let manifest = read_local_frontend_manifest(&state.paths.static_dir);
     let (os, arch) = current_platform_arch();
@@ -141,11 +149,15 @@ pub async fn apply_backend_update_flow(
         }));
     };
 
-    let backend_bytes =
-        match github_download_bytes(&state.http_client, &backend_asset.browser_download_url).await {
-            Ok(b) => b,
-            Err(e) => return Json(json!({ "status": "error", "message": e })),
-        };
+    let backend_bytes = match github_download_bytes(
+        &state.http_client,
+        &backend_asset.browser_download_url,
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(e) => return Json(json!({ "status": "error", "message": e })),
+    };
 
     let checksums = fetch_release_checksums(&state.http_client, &release).await;
     if let Some(expected_hash) = checksums.get(&backend_asset.name) {
@@ -182,8 +194,8 @@ pub async fn apply_backend_update_flow(
 
     // 2. 读取新版 Release 附带的 version.json 中的 MIN_FRONTEND_VERSION
     let meta = fetch_release_version_meta(&state.http_client, &release).await;
-    let local_fe = read_local_frontend_manifest(&state.paths.static_dir)
-        .map(|m| m.frontend_version);
+    let local_fe =
+        read_local_frontend_manifest(&state.paths.static_dir).map(|m| m.frontend_version);
 
     // 3. 对比本地前端版本：不兼容（或用户主动勾选同步）时才下载替换前端，否则保留原前端不动
     let mut frontend_updated = false;

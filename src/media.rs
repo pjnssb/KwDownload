@@ -1,11 +1,14 @@
 //! 本地媒体与文件管理 API：路径配置、播放、内嵌歌词、移动、封面代理、关机。
 
-use crate::prelude::*;
-use serde_json::{json, Value};
-use crate::model::AppState;
-use crate::tags::embed_lyrics_to_audio_file;
 use crate::config::{load_kugou_config, save_kugou_config};
-use crate::library::{load_lyrics_cache_map, save_lyrics_cache_map, resolve_local_asset_path, check_file_embedded_lyrics};
+use crate::library::{
+    check_file_embedded_lyrics, load_lyrics_cache_map, resolve_local_asset_path,
+    save_lyrics_cache_map,
+};
+use crate::model::AppState;
+use crate::prelude::*;
+use crate::tags::embed_lyrics_to_audio_file;
+use serde_json::{json, Value};
 pub async fn handle_check_local(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
@@ -62,7 +65,10 @@ pub async fn handle_embed_lyrics(
     State(state): State<AppState>,
     Json(payload): Json<Value>,
 ) -> Json<Value> {
-    let audio_path_str = payload.get("audio_path").and_then(|v| v.as_str()).unwrap_or_default();
+    let audio_path_str = payload
+        .get("audio_path")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
     let lrc_text = payload.get("lrc_text").and_then(|v| v.as_str());
 
     let cfg = load_kugou_config(&state.paths);
@@ -122,17 +128,29 @@ pub async fn handle_move_assets(
     State(state): State<AppState>,
     Json(payload): Json<Value>,
 ) -> Json<Value> {
-    let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("normal");
-    let dest_dir_str = payload.get("dest_dir").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let kind = payload
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("normal");
+    let dest_dir_str = payload
+        .get("dest_dir")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
     if dest_dir_str.is_empty() {
         return Json(json!({"status": "error", "message": "目标路径不能为空"}));
     }
 
     let mut cfg = load_kugou_config(&state.paths);
     let src_dir = if kind == "split" {
-        cfg.split_download_dir
-            .clone()
-            .unwrap_or_else(|| state.paths.downloads_dir.join("伴奏分离").to_string_lossy().to_string())
+        cfg.split_download_dir.clone().unwrap_or_else(|| {
+            state
+                .paths
+                .downloads_dir
+                .join("伴奏分离")
+                .to_string_lossy()
+                .to_string()
+        })
     } else {
         cfg.download_dir
             .clone()
@@ -158,7 +176,9 @@ pub async fn handle_move_assets(
                     if target_p.exists() {
                         let _ = fs::remove_file(&target_p);
                     }
-                    if fs::rename(&p, &target_p).is_ok() || (fs::copy(&p, &target_p).is_ok() && fs::remove_file(&p).is_ok()) {
+                    if fs::rename(&p, &target_p).is_ok()
+                        || (fs::copy(&p, &target_p).is_ok() && fs::remove_file(&p).is_ok())
+                    {
                         moved_count += 1;
                     }
                 }

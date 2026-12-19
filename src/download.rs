@@ -1,9 +1,9 @@
 //! 下载执行引擎：流式下载、进度追踪、MKV 双轨拆分。
 
-use crate::prelude::*;
-use serde_json::{json, Value};
 use crate::model::AppState;
+use crate::prelude::*;
 use crate::tags::embed_lyrics_to_audio_file;
+use serde_json::{json, Value};
 // ============================================================================
 // 下载执行引擎
 // ============================================================================
@@ -33,7 +33,10 @@ pub async fn resolve_ffmpeg() -> Option<String> {
     // Python imageio_ffmpeg 自带二进制（本机 Python 版随装随用）
     for py in ["python", "py"] {
         let out = tokio::process::Command::new(py)
-            .args(["-c", "import imageio_ffmpeg,os;print(imageio_ffmpeg.get_ffmpeg_exe())"])
+            .args([
+                "-c",
+                "import imageio_ffmpeg,os;print(imageio_ffmpeg.get_ffmpeg_exe())",
+            ])
             .output()
             .await
             .ok()?;
@@ -70,7 +73,14 @@ pub async fn split_mkv_to_mp3(mkv_path: &Path) -> Result<(PathBuf, PathBuf), Str
             .arg("-y")
             .arg("-i")
             .arg(mkv_path)
-            .args(["-map", map_arg.as_str(), "-c:a", "libmp3lame", "-b:a", "320k"])
+            .args([
+                "-map",
+                map_arg.as_str(),
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "320k",
+            ])
             .arg(out_path)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -153,7 +163,13 @@ pub async fn execute_download(
                 update_progress("downloading", prog, downloaded, total_size, "");
             }
             Err(e) => {
-                update_progress("failed", 0, downloaded, total_size, &format!("下载传输中断: {}", e));
+                update_progress(
+                    "failed",
+                    0,
+                    downloaded,
+                    total_size,
+                    &format!("下载传输中断: {}", e),
+                );
                 let _ = fs::remove_file(&tmp_path);
                 return;
             }
@@ -173,7 +189,13 @@ pub async fn execute_download(
         if fs::copy(&tmp_path, &save_path).is_ok() {
             let _ = fs::remove_file(&tmp_path);
         } else {
-            update_progress("failed", 0, downloaded, total_size, "重命名最终音频文件失败");
+            update_progress(
+                "failed",
+                0,
+                downloaded,
+                total_size,
+                "重命名最终音频文件失败",
+            );
             return;
         }
     }
@@ -203,7 +225,9 @@ pub async fn execute_download(
                     if embed_lyrics || embed_split_lyrics {
                         for split_path in [&track1, &track2] {
                             match embed_lyrics_to_audio_file(split_path, lrc) {
-                                Ok(_) => embedded_files.push(split_path.to_string_lossy().to_string()),
+                                Ok(_) => {
+                                    embedded_files.push(split_path.to_string_lossy().to_string())
+                                }
                                 Err(e) => {
                                     embed_error = if embed_error.is_empty() {
                                         e
@@ -262,5 +286,4 @@ pub async fn execute_download(
             t.split_files = split_files;
         }
     }
-
 }
